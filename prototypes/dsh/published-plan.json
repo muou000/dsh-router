@@ -1,0 +1,9 @@
+{
+  "id": "demo-fixed",
+  "revision": 1,
+  "mode": "fixed_model",
+  "candidates": [
+    { "id": "A", "eligible": true },
+    { "id": "B", "eligible": true }
+  ]
+}

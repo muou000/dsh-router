@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>自动模型选择 · 决策回放</title>
+<style>
+:root{font:16px/1.6 Inter,"Microsoft YaHei",sans-serif;color:#172330;background:#f5f6f8}body{max-width:940px;margin:32px auto;padding:0 18px}h1{margin-bottom:.25rem}h2{font-size:1.15rem;margin-top:0}p{margin:.35rem 0 1rem}section{background:white;border:1px solid #ced7de;border-radius:10px;padding:18px;margin:14px 0}dl{display:grid;grid-template-columns:minmax(7em,auto) 1fr;gap:6px 20px;margin:0}dt{color:#536471}dd{margin:0;font-variant-numeric:tabular-nums}button{font:inherit;color:#21303b;background:#f6f9fb;border:1px solid #bdcbd6;border-radius:6px;padding:4px 10px;margin:3px;cursor:pointer}button:focus-visible{outline:3px solid #116365}button:disabled{opacity:.5;cursor:default}button[aria-pressed=true],#next{background:#115f61;color:white}label{display:inline-block;margin:4px 10px 8px 0}input,select{font:inherit}small{color:#4f6371}ol{margin:0;padding-left:1.5rem}#explanation{font-weight:600}
+</style>
+<h1>自动模型选择 · 决策回放</h1><p>在相同候选下，改变任务难度、历史评分或首选模型的响应，哪一个会接手？此研究原型使用虚构的模型与给定的决策值，在浏览器内运行。</p>
+<section><h2>本次选择</h2><dl id="state" aria-live="polite"></dl></section>
+<section><h2>按场景操作</h2><div id="tabs" aria-label="场景"></div><p id="story"></p><button id="next"></button></section>
+<section><h2>自由尝试</h2><label>菜单选择 <select id="mode"><option value="auto">自动</option><option value="manual">手动 · Atlas</option></select></label><label>本轮简单概率 <input id="prob" type="number" step="0.01" min="0" max="1" value="0.90" style="width:5em"></label><label>前一阶段 <select id="history"><option value="none">无有效评分</option><option value="carry">低分，问题延续</option><option value="release">低分，问题已解除</option><option value="missing">低分，相关性缺失</option></select></label><div id="actions"></div></section>
+<section><h2>尝试记录</h2><ol id="log"></ol></section>
+<script>
+const names = {swift:'Swift（Regular）', atlas:'Atlas（Primary）'};
+const actions = {start:'发起新轮次',reject:'返回可接力错误',emit:'输出首段内容',finish:'完成响应',manual:'选择手动 Atlas',carry:'设置低分且问题延续',release:'设置低分且问题已解除',reset:'重置'};
+const init = () => ({mode:'auto', probability:.9, history:'none', turn:0, phase:'尚未请求', chain:[], index:0, group:'—', reason:'等待新请求', attempts:{swift:0,atlas:0},log:[]});
+function reduce(prev, action, value) {
+  if(action==='reset') return init();
+  const s={...prev, attempts:{...prev.attempts},log:[...prev.log]};
+  if(action==='mode' || action==='history' || action==='probability') {s[action]=value;return s;}
+  if(action==='manual') {s.mode='manual';return s;}
+  if(action==='carry' || action==='release'){s.history=action;return s;}
+  const running = s.phase==='等待首段' || s.phase==='传输中';
+  const attempt = () => { const m=s.chain[s.index]; s.attempts[m]++; s.log.push(`第 ${s.turn} 轮调用 ${names[m]}`); };
+  if(action==='start' && !running){
+    s.turn++; s.index=0; s.phase='等待首段'; s.attempts={swift:0,atlas:0};
+    if(s.mode==='manual'){s.group='手动';s.chain=['atlas'];s.reason='用户明确选择 Atlas';}
+    else {
+      const protectedStage=s.history==='carry'||s.history==='missing';
+      const regular=s.probability>=.8 && !protectedStage;
+      s.group=regular?'Regular':'Primary'; s.chain=regular?['swift','atlas']:['atlas'];
+      s.reason=protectedStage?'完整、同策略的历史评分 0.30 触发保护':s.probability<.8?'简单概率低于 0.80':'简单概率达到 0.80，允许使用 Regular';
+    }
+    attempt();
+  } else if(action==='emit' && s.phase==='等待首段'){s.phase='传输中';s.log.push(`${names[s.chain[s.index]]} 已交付首段内容`);}
+  else if(action==='finish' && running){s.phase='成功';s.log.push(`${names[s.chain[s.index]]} 完成响应`);}
+  else if(action==='reject' && running){
+    if(s.phase==='等待首段' && s.index+1<s.chain.length){s.log.push('首段之前失败，沿本次候选顺序前进');s.index++;attempt();}
+    else{s.reason=s.phase==='传输中'?'已交付内容，本响应终止':'本次候选已耗尽';s.phase='失败';s.log.push(s.reason);}
+  }
+  return s;
+}
+const scenarios=[
+ ['首选不可用','简单概率 0.90。观察 Swift 在发出首段前失败后，选定的组与实际响应模型。',['start','reject','emit','finish']],
+ ['流中失败','Swift 已输出首段。观察后续故障是否会调用 Atlas。',['start','emit','reject']],
+ ['低分保护和解除','第一轮的相关低分让 Atlas 接手。第二轮中历史问题已解除，重新按本轮难度选择。',['carry','start','finish','release','start','finish']],
+ ['切回手动','请求已经开始。更改菜单后，对照当前响应与下一轮的实际模型。',['start','manual','emit','finish','start','finish']]
+];
+let state=init(), scenario=0, step=0;
+const el=id=>document.getElementById(id);
+function render(){
+ const s=state, active=s.phase==='等待首段'||s.phase==='传输中';
+ el('state').replaceChildren();
+ for(const [key,val] of Object.entries({'会话菜单':s.mode==='auto'?'自动':'手动 · Atlas','轮次 / 状态':`${s.turn} / ${s.phase}`,'选择依据':s.reason,'选定组':s.group,'冻结的候选顺序':s.chain.map(m=>names[m]).join(' → ')||'—','本次实际尝试':names[s.chain[s.index]]||'—','本轮调用次数':`Swift ${s.attempts.swift} 次 · Atlas ${s.attempts.atlas} 次`})){
+  const k=document.createElement('dt'),v=document.createElement('dd'); k.textContent=key;v.textContent=val;el('state').append(k,v);
+ }
+ el('mode').value=s.mode;el('prob').value=s.probability;el('history').value=s.history;
+ el('log').replaceChildren(...s.log.map(t=>{const n=document.createElement('li');n.textContent=t;return n;}));
+ const flow=scenarios[scenario][2];el('next').textContent=step===flow.length?'重新演示':`${step+1}/${flow.length} · ${actions[flow[step]]}`;
+ el('story').textContent=scenarios[scenario][1];
+ for(const b of el('actions').children){const a=b.dataset.action;b.disabled=(a==='start'&&active)||(a==='reject'||a==='finish')&&!active||a==='emit'&&s.phase!=='等待首段';}
+ [...el('tabs').children].forEach((b,i)=>b.setAttribute('aria-pressed',String(scenario===i)));
+}
+function resetScene(i){scenario=i;step=0;state=init();el('next').disabled=false;render();}
+function free(a,v){state=reduce(state,a,v);el('next').disabled=true;render();}
+scenarios.forEach(([name],i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>resetScene(i);el('tabs').append(b);});
+for(const a of ['start','reject','emit','finish','reset']){const b=document.createElement('button');b.dataset.action=a;b.textContent=actions[a];b.onclick=()=>free(a);el('actions').append(b);}
+el('next').onclick=()=>{const flow=scenarios[scenario][2];if(step===flow.length)return resetScene(scenario);state=reduce(state,flow[step++]);render();};
+el('mode').onchange=e=>free('mode',e.target.value);el('history').onchange=e=>free('history',e.target.value);el('prob').onchange=e=>{if(e.target.value!==''&&e.target.validity.valid)free('probability',Number(e.target.value));else render();};
+render();
+</script></html>

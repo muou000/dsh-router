@@ -1,0 +1,19 @@
+{
+  "runDate": "2026-12-06",
+  "dshVersion": "0.2.2-rc.5",
+  "electronVersion": "44.7.0",
+  "launcher": "isolated dsh --profile web",
+  "transport": "fixture, fixed_model, wrapper maxRetries=0",
+  "cases": [
+    {"scenario":"early","turnStartSeq":5,"header":"auto","ledger":["A","B"],"calls":["A","B"],"visible":"PROBE_OK_B_early","end":"completed"},
+    {"scenario":"pageReload","selected":"自动"},
+    {"scenario":"late","turnStartSeq":22,"calls":["A"],"visibleInStream":"PROBE_PARTIAL_A","end":"error"},
+    {"scenario":"missing","turnStartSeq":30,"revision":null,"calls":[],"visible":"PLAN_MISSING","end":"error"},
+    {"scenario":"empty","turnStartSeq":38,"revision":1,"ledger":[],"calls":[],"visible":"NO_ELIGIBLE","end":"error"},
+    {"scenario":"tool","turnStartSeq":46,"calls":["A","A"],"toolResult":{"step":1,"ok":true},"inherited":"A","visible":"PROBE_OK_A_tool","end":"completed"},
+    {"scenario":"switch","turnStartSeq":59,"menuLocked":false,"duringRequestSelected":"B","calls":["A"],"visible":"PROBE_OK_A_switch","end":"completed"},
+    {"scenario":"manual","turnStartSeq":68,"header":"B","calls":["B"],"visible":"PROBE_OK_B_manual","end":"completed"},
+    {"scenario":"newHost","selected":{"provider":"router-probe","model":"auto"},"headers":["auto","B"],"lastChoice":{"provider":"router-probe","model":"auto"},"toolResultCount":1}
+  ],
+  "exitCode": 0
+}
