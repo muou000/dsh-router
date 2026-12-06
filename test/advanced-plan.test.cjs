@@ -1,0 +1,172 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { compilePlan, freezeCandidates, selectedCandidateIds } = require('../router/plan.cjs');
+
+const model = (id, fields = {}) => ({ id, provider: 'host', model: `model-${id}`, ...fields });
+const fixed = (candidates, fields = {}) => ({ mode: 'fixed_model', candidates, regular: candidates.map(c => c.id), ...fields });
+function run(plan, { group = 'regular', req = {}, facts = {}, context = {} } = {}) {
+  const catalog = new Map(plan.candidates.map(c => [c.id, { available: true, ...facts[c.id] }]));
+  return freezeCandidates(plan, group, req, catalog, context);
+}
+const ids = ledger => ledger.candidates.map(c => c.id);
+const paths = ledger => ledger.positions.map(p => `${p.group}/${p.id}`);
+
+function custom() {
+  return { mode: 'custom_branches', candidates: [model('r'), model('p'), model('s')], defaultBranch: 'review',
+    branches: [{ id: 'review', description: '代码审阅', regular: ['r'], primary: ['p'] },
+      { id: 'write', description: '文章改写', regular: ['s'] }] };
+}
+
+test('032ba53 digest remains a valid identity after loading existing and explicit-default plans', () => {
+  const raw = {mode:'smart_saving', regular:['r'], primary:['p'], candidates:[
+    {id:'r',provider:'sub',model:'m',tools:true}, {id:'p',provider:'api',model:'m',contextWindow:8192}],
+    complexPhrases:['月末结账'],budgetMicros:5};
+  const digest = '7b11fe5fb1172d4e352f244159e69eba320963e6c4282b3d8e8e4973b86384ae';
+  assert.equal(compilePlan(raw).digest, digest);
+  assert.equal(compilePlan({...raw, ranking:{strategy:'manual',cacheAffinity:false}}).digest, digest);
+});
+
+test('new plan semantics participate in the digest and detach input arrays', () => {
+  const raw = custom();
+  const snap = compilePlan(raw);
+  raw.branches[0].description = 'Changed';
+  assert.notEqual(compilePlan(raw).digest, snap.digest);
+  raw.branches[1].regular.length = 0;
+  assert.deepEqual(snap.branches[1].regular, ['s']);
+  const base = fixed([model('a', {quality:50})]);
+  for (const changed of [{...base, ranking:{strategy:'quality_first'}},
+    {...base, ranking:{strategy:'manual', cacheAffinity:true}}, fixed([model('a',{quality:51})]), fixed([model('a',{free:true, quality:50})])]) {
+    assert.notEqual(compilePlan(base).digest, compilePlan(changed).digest);
+  }
+});
+
+test('published decision configurations are validated, normalized and included in the digest', () => {
+  const draft = custom();
+  const decision = {type:'model', provider:'decision-provider', model:'judge'};
+  const baseline = compilePlan(draft);
+  const native = compilePlan({...draft, decision});
+  assert.equal(native.decision.simpleThreshold, 0.8);
+  assert.notEqual(native.digest, baseline.digest);
+  assert.equal(native.digest, compilePlan({...draft, decision:{...decision, simpleThreshold:0.8, timeoutMs:5000}}).digest);
+  assert.notEqual(native.digest, compilePlan({...draft, decision:{...decision, simpleThreshold:.81}}).digest);
+  assert.throws(()=>compilePlan({...draft, decision:{...decision, provider:'dsh-router'}}));
+  decision.model = 'different';
+  assert.equal(native.decision.model,'judge');
+});
+
+test('branch path isolates same-branch fallback, exact Primary routing and single-group normalization', () => {
+  const plan = compilePlan(custom());
+  assert.deepEqual([...selectedCandidateIds(plan, 'regular', 'review')], ['r', 'p']);
+  assert.deepEqual([...selectedCandidateIds(plan, 'primary', 'review')], ['p']);
+  assert.deepEqual([...selectedCandidateIds(plan, 'primary', 'write')], ['s']);
+  const regular = run(plan, {context:{category:'review'}});
+  assert.deepEqual(paths(regular), ['regular/r','primary/p']);
+  assert.deepEqual(paths(run(plan,{context:{category:'review'},group:'primary'})), ['primary/p']);
+  const single = run(plan,{context:{category:'write'},group:'primary'});
+  assert.equal(single.group, 'regular');
+  assert.deepEqual(paths(single), ['regular/s']);
+  assert.equal(run(plan,{context:{category:'unpublished'},group:'primary'}).category, 'review');
+  assert.deepEqual(paths(run(plan,{group:'primary',facts:{p:{available:false}}})), []);
+});
+
+test('free-first uses explicit free eligibility and a separately ordered optional fallback group', () => {
+  const raw = {mode:'free_first', candidates:[model('free',{free:true}), model('paid'), model('other',{free:true})], free:['free']};
+  assert.deepEqual(paths(run(compilePlan(raw),{group:'free'})), ['free/free']);
+  const plan = compilePlan({...raw, primary:['paid','free']});
+  const ordered = run(plan);
+  assert.deepEqual(paths(ordered), ['free/free','primary/paid']);
+  assert.deepEqual(ordered.exclusions, [{id:'free',reason:'duplicate_candidate'}]);
+  assert.deepEqual(paths(run(plan,{facts:{free:{available:false}}})), ['primary/paid']);
+  assert.deepEqual(ids(run(plan,{req:{budgetMicros:0}})), []);
+  assert.deepEqual(ids(run(plan,{req:{budgetMicros:0},facts:{free:{quoteMicros:0}}})), ['free']);
+  assert.throws(() => compilePlan({...raw, free:['paid']}), /free: true/);
+});
+
+test('quality-first sorts within each group using quality, known quoted cost and publication order', () => {
+  const plan = compilePlan({mode:'smart_saving', candidates:[model('unknown'), model('low',{quality:20,quoteMicros:0}),
+    model('u',{quality:95}), model('a',{quality:95,quoteMicros:10}), model('b',{quality:95,quoteMicros:10}),
+    model('higher',{quality:100,quoteMicros:1})], regular:['low','u','b','a','unknown'], primary:['higher'], ranking:{strategy:'quality_first'}});
+  const ledger = run(plan);
+  assert.deepEqual(paths(ledger), ['regular/b','regular/a','regular/u','regular/low','primary/higher']);
+  assert.deepEqual(ledger.positions.map(p=>p.costMicros), ['10','10',null,'0','1']);
+  assert.deepEqual(ledger.positions[2].reasonCodes, ['quality_first','cost_unknown']);
+  assert.deepEqual(ledger.exclusions, [{id:'unknown',reason:'quality_unknown'}]);
+  assert.doesNotThrow(() => JSON.stringify(ledger));
+});
+
+test('cheapest with guard admits an exact decimal floor, excludes low/unknown ratings and sorts known prices first', () => {
+  const plan = compilePlan(fixed([model('anchor',{quality:.4}), model('floor',{quality:.3,quoteMicros:1}),
+    model('under',{quality:.29999999,quoteMicros:0}),model('unknown',{quoteMicros:0}), model('peer',{quality:.35,quoteMicros:1})],
+    {ranking:{strategy:'cheapest_with_rating_guard',anchor:'anchor',maxQualityGap:.1,cacheAffinity:true}}));
+  const valid = run(plan,{context:{preferredCandidateId:'under',preferredGroup:'regular'}});
+  assert.deepEqual(ids(valid), ['peer','floor','anchor']);
+  assert.deepEqual(valid.exclusions.map(x=>x.reason),['quality_guard_excluded','quality_unknown']);
+  assert.equal(valid.ranking.affinityApplied, false);
+  const missing = compilePlan(fixed([model('anchor'),model('peer',{quality:100})],{ranking:{strategy:'cheapest_with_rating_guard',anchor:'anchor'}}));
+  assert.deepEqual(run(missing).exclusions.map(x=>x.reason), ['quality_anchor_unavailable','quality_anchor_unavailable']);
+});
+
+test('computed quote ranking preserves one-microunit differences above Number.MAX_SAFE_INTEGER', () => {
+  const max = Number.MAX_SAFE_INTEGER;
+  const raw = fixed([model('higher',{quality:100,inputPriceMicrosPerMillion:max,outputPriceMicrosPerMillion:1000000}),
+    model('lower',{quality:100,inputPriceMicrosPerMillion:max,outputPriceMicrosPerMillion:0})],
+    {ranking:{strategy:'cheapest_with_rating_guard',anchor:'higher'}});
+  const ledger = run(compilePlan(raw),{req:{inputTokens:2000000,outputTokens:1}});
+  assert.deepEqual(ids(ledger), ['lower','higher']);
+  assert.deepEqual(ledger.positions.map(p=>p.costMicros),[String(2n*BigInt(max)),String(2n*BigInt(max)+1n)]);
+});
+
+test('cache affinity only reuses an eligible candidate in the selected group and category', () => {
+  const raw = custom(); raw.branches[0].regular.push('s'); raw.ranking={strategy:'manual',cacheAffinity:true};
+  const plan = compilePlan(raw);
+  const ctx = { category:'review', preferredPlanDigest:plan.digest, preferredGroup:'regular',preferredCategory:'review',preferredCandidateId:'s' };
+  const reused = run(plan,{context:ctx});
+  assert.deepEqual(paths(reused), ['regular/s','regular/r','primary/p']);
+  assert.deepEqual(reused.positions[0].reasonCodes,['manual','cache_affinity']);
+  assert.equal(reused.ranking.affinityApplied,true);
+  for(const delta of [{preferredGroup:'primary'},{preferredCandidateId:'p'},{preferredPlanDigest:'old'},{preferredCategory:'write'}]) {
+    const ledger = run(plan,{context:{...ctx,...delta}});
+    assert.deepEqual(paths(ledger), ['regular/r','regular/s','primary/p']);
+    assert.equal(ledger.ranking.affinityApplied,false);
+  }
+  assert.equal(run(plan,{context:ctx,facts:{s:{available:false}}}).ranking.affinityApplied,false);
+  assert.throws(() => reused.positions[0].reasonCodes.pop(),TypeError);
+});
+
+test('published branch identifiers meet the HiRoute v1 category contract', () => {
+  const base = custom();
+  const withId = id => ({...base, branches: [base.branches[0], {...base.branches[1], id}]});
+  assert.throws(() => compilePlan({...base, branches: [base.branches[0]]}), /2 to 16/);
+  assert.throws(() => compilePlan(withId('smart_saving')), /branch.id/);
+  assert.throws(() => compilePlan(withId('字'.repeat(129))), /128 Unicode/);
+  assert.throws(() => compilePlan(withId('\ud800')), /128 Unicode/);
+  const id = '📚'.repeat(128);
+  assert.equal(compilePlan(withId(id)).branches[1].id, id);
+});
+
+test('smart-saving decisions reuse a successful eligible candidate in their canonical scope', async () => {
+  const raw = { mode:'smart_saving', candidates:[model('a'), model('b'), model('p')], regular:['a','b'], primary:['p'],
+    ranking:{strategy:'manual',cacheAffinity:true} };
+  const plan = compilePlan(raw);
+  const decision = await require('../router/decision.cjs').decide(plan,{text:'你好'});
+  assert.equal(decision.category, 'smart_saving');
+  const ledger = run(plan, {group:decision.group, context:{category:decision.category, preferredCandidateId:'b',
+    preferredGroup:decision.group, preferredCategory:decision.category, preferredPlanDigest:decision.digest}});
+  assert.equal(ledger.category, decision.category);
+  assert.equal(ledger.ranking.affinityApplied, true);
+  assert.deepEqual(paths(ledger), ['regular/b','regular/a','primary/p']);
+});
+
+test('publication rejects invalid advanced fields and references', () => {
+  const base = custom();
+  for (const fields of [{defaultBranch:'other'},{branches:[]},{branches:Array(17).fill(base.branches[0])},
+    {branches:[base.branches[0],base.branches[0]]},{branches:[{...base.branches[0],description:''}]},
+    {branches:[{...base.branches[0],regular:[]}]},{branches:[{...base.branches[0],primary:['missing']}]},
+    {ranking:{strategy:'unknown'}},{ranking:{strategy:'quality_first',cacheAffinity:'yes'}},
+    {ranking:{strategy:'cheapest_with_rating_guard',anchor:'missing'}},
+    {ranking:{strategy:'cheapest_with_rating_guard',anchor:'s',maxQualityGap:-1}},
+    {ranking:{strategy:'manual',anchor:'s'}}]) assert.throws(()=>compilePlan({...base,...fields}),TypeError);
+  for(const q of [-1,101,NaN,'80']) assert.throws(()=>compilePlan(fixed([model('x',{quality:q})])),TypeError);
+  assert.throws(()=>compilePlan(fixed([model('x',{free:1})])),TypeError);
+});

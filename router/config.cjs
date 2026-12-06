@@ -8,11 +8,27 @@ const candidate = z.object({
   reasoningEffort: z.string(), tools: z.boolean(), inputModalities: z.union([z.array(z.string())]),
   contextWindow: integer(), quoteMicros: integer(),
   inputPriceMicrosPerMillion: integer(), outputPriceMicrosPerMillion: integer(),
+  quality: z.number().min(0).max(100), free: z.boolean(),
 });
+// Wrapping optional collection fields preserves absence on existing 0.1 plans.
+const decision = z.object({
+  type: z.union(['heuristic', 'model', 'extension']).required(),
+  provider: z.string(), model: z.string(), endpoint: z.string(),
+  simpleThreshold: z.number().min(0).max(1), competenceFloor: z.number().min(0).max(1),
+  timeoutMs: integer(),
+});
+const ranking = z.object({
+  strategy: z.union(['manual', 'quality_first', 'cheapest_with_rating_guard']).required(),
+  anchor: z.string(), maxQualityGap: z.number().min(0).max(100), cacheAffinity: z.boolean(),
+});
+const group = z.union([z.array(z.string())]);
+const branch = z.object({ id: z.string().required(), description: z.string().required(), regular: group, primary: group });
 const plan = z.object({
-  mode: z.union(['fixed_model', 'smart_saving']).required(),
-  candidates: z.array(candidate).required(), regular: z.array(z.string()).required(),
-  primary: z.array(z.string()), complexPhrases: z.array(z.string()), budgetMicros: integer(),
+  mode: z.union(['fixed_model', 'smart_saving', 'custom_branches', 'free_first']).required(),
+  candidates: z.array(candidate).required(), regular: group, primary: group, free: group,
+  branches: z.union([z.array(branch)]), defaultBranch: z.string(),
+  decision: z.union([decision]), ranking: z.union([ranking]),
+  complexPhrases: z.array(z.string()), budgetMicros: integer(),
 });
 const checked = z.transform(z.union([z.const(null), plan]), value => { compilePlan(value); return value; });
 exports.Config = z.object({ plan: checked.default(null).volatile().description('Active routing plan / 已发布的路由计划') });

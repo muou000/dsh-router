@@ -54,18 +54,31 @@ exports.apply = async function (ctx) {
   });
   const installed = createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));
   const { LlmAdapter, resolveRetryPolicy } = await import(pathToFileURL(installed.resolve('@deepseek-ai/dsh-llm')).href);
-  const models = ['regular', 'primary'].map(id => ({ id, provider, name: `Acceptance ${id}`, inputModalities: ['text'], context: { contextWindow: 100000 } }));
+  const models = ['regular', 'primary', 'judge'].map(id => ({ id, provider, name: `Acceptance ${id}`, inputModalities: ['text'], context: { contextWindow: 100000 } }));
   class Candidates extends LlmAdapter {
     providerRetryPolicy() { return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, provider); }
     async listModels() { return models; }
     async resolveModel(_, id) { return models.find(model => model.id === id); }
     async *stream(options) {
-      if (options.purpose && options.purpose !== 'main') { yield* text('acceptance'); yield stop; return; }
       const mode = scenario();
       const model = options.model;
+      if (model === 'judge') {
+        const response = require('./advanced.cjs').judgments[mode];
+        if (!response) throw Error('Unexpected decision request for ' + mode);
+        const content = options.messages[0]?.content;
+        const wire = JSON.parse(content.filter(block => block.type === 'text').map(block => block.text).join(''));
+        write({ event: 'judgment', toolCount: options.tools?.length ?? 0,
+          roles: options.messages.map(m => m.role), fields: Object.keys(wire).sort(),
+          latestUser: wire.latest_user.map(part => part.text).join(''),
+          predecessorComplete: wire.preceding_stage?.complete === true,
+          predecessorCategory: wire.preceding_stage?.category ?? null,
+          predecessorGroup: wire.preceding_stage?.group ?? null });
+        yield* text(JSON.stringify(response)); yield stop; return;
+      }
+      if (options.purpose && options.purpose !== 'main') { yield* text('acceptance'); yield stop; return; }
       const turn = turns.get(options.sessionId);
       write({ event: 'call', turn, model, deploymentDefault: ctx.agentDefaultModel.currentSelection() });
-      if ((mode === 'early' && model === 'regular') || mode === 'exhausted') { yield failure; return; }
+      if ((['early', 'free-relay', 'ext-relay'].includes(mode) && model === 'regular') || mode === 'exhausted') { yield failure; return; }
       if (mode === 'late') {
         yield* text('ACCEPT_PARTIAL');
         await delay(800, undefined, { signal: options.signal });
@@ -90,6 +103,20 @@ exports.apply = async function (ctx) {
     try { ({ events } = await reader.read()); } finally { await reader.close(); }
     const { agent, error } = await ctx.sessionController.resolveAgent(id);
     if (error) throw error;
+    if (fs.readFileSync(path.join(root, 'suite'), 'utf8') === 'three-questions') {
+      const availableBy = Date.now() + 10000;
+      while (!ctx.commands.find(agent, 'router-replay') && Date.now() < availableBy) await delay(25);
+      async function command(raw) {
+        const response = await ctx.commands.execute(agent, raw, [], AbortSignal.timeout(5000));
+        if (response?.result?.kind !== 'success') throw Error(`${raw}: ${response?.result?.text ?? 'unavailable'}`);
+        return response.result.text;
+      }
+      const history = await command('/router-history en');
+      const at80 = await command('/router-replay 0.80 en');
+      const at70 = await command('/router-replay 0.70 en');
+      write({ event:'cold', suite:'three-questions', history, at80, at70 });
+      return;
+    }
     const workspaceId = fs.readFileSync(path.join(root, 'workspace-id'), 'utf8');
     const { sessionId } = await ctx.sessionController.create({ workspaceId });
     const other = await ctx.sessionController.resolveAgent(sessionId);

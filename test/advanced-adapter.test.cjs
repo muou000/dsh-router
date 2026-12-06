@@ -1,0 +1,120 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { createAdapter } = require('../router/adapter.cjs');
+const { compilePlan } = require('../router/plan.cjs');
+const finish = { type:'finish', reason:{kind:'stop'} };
+const limited = {type:'finish',reason:{kind:'error',failure:{code:'RATE_LIMIT',message:'transport body'}}};
+const data = (text) => ({type:'text-delta',index:0,text});
+const candidate = id => ({id,provider:'fixtures',model:id,tools:true,inputModalities:['text'],contextWindow:100000});
+const smart = (extra={})=>({mode:'smart_saving',regular:['r','backup'],primary:['p'],candidates:['r','backup','p'].map(candidate),decision:{type:'model',provider:'classifier',model:'judge'},...extra});
+const answer = {pSimple:.9, competence:.15, applicability:.8};
+function lab({plan=smart(), judge=()=>answer, execute=async function*(){yield data('visible');yield finish;},deadlineMs}={}) {
+  let snapshot=compilePlan(plan); const handlers=new Map(), receipts=[], decisions=[], executions=[], sessions=new Map();
+  const catalog=[],prepared=[];
+  const llm={listModels: async provider=>{ catalog.push(provider);return provider==='classifier'? [{id:'judge',provider}] : snapshot.candidates.filter(c=>c.provider===provider).map(c=>({id:c.model,provider})); },
+    prepareCall:async config=>{prepared.push(config.model);return {config, stream(opts){
+      if(config.provider==='classifier') return (async function*(){
+        assert.deepEqual(opts.tools,[]);assert.equal(opts.sessionId,undefined);
+        const body=JSON.parse(opts.messages[0].content[0].text);decisions.push(body);
+        yield data(JSON.stringify(await judge(body,opts.signal)));yield finish;
+      })();
+      executions.push(config.model);return execute(opts);
+    }};}};
+  const adapter=createAdapter({llm,on:(n,f)=>handlers.set(n,f)}, {getPlan:()=>snapshot,record:async(s,x)=>receipts.push({sessionId:s,...structuredClone(x)}),deadlineMs}, {LlmAdapter:class{},resolveRetryPolicy:c=>c});
+  function session(id='s'){
+    if(sessions.has(id))return sessions.get(id);
+    const log=[], messages=[];let number=0,step=0;
+    const host={id,eventAt:i=>log[i]};
+    function emit(type,fields) {const event={type,seq:log.length,data:fields};log.push(event);handlers.get('session/event')(host,event);return event.seq;}
+    function nextStep(){step++;emit('step/start',{turn:number,step});}
+    function start(text='hello') {number++;step=0;const seq=emit('turn/start',{turn:number});nextStep();const user={id:`u${number}`,role:'user',source:{kind:'user'},content:[{type:'text',text}]};messages.push(user);emit('user/message',user);return seq;}
+    function accepted({content=[{type:'text',text:'Host accepted distinct text'}],interrupted=false,model='auto',corruptTurn=false}={}) {
+      const m={id:`a${number}-${step}`,role:'assistant',source:{kind:'model',provider:'dsh-router',model},content};messages.push(m);
+      emit('assistant/message',{turn:number+(corruptTurn?1:0),step,message:m,interrupted});
+    }
+    function result(id='call') {const m={role:'tool',id:`t${number}-${step}`,source:{kind:'tool',callId:id},toolCallId:id,content:[{type:'text',text:'MUST OMIT tool output'}]};messages.push(m);emit('tool/result',{turn:number,step,message:m});}
+    function done(reason='completed'){emit('step/end',{turn:number,step});emit('turn/end',{turn:number,reason:{kind:reason}});}
+    const api={start,accepted,done,nextStep,result,emit,messages,closeStep(){emit('step/end',{turn:number,step});},
+      send(extra={}){return Array.fromAsync(adapter.stream({provider:'dsh-router',model:'auto',sessionId:id,messages, ...extra}));}};
+    sessions.set(id,api);return api;
+  }
+  return {session,decisions,executions,receipts,catalog,prepared,setPlan:p=>{snapshot=compilePlan(p);}};
+}
+
+test('assessment binds a committed adjacent assistant message to its actual candidate and plan',async()=>{
+  const env=lab(), s=env.session(); const first=s.start('old verified user'); await s.send();s.accepted();s.done();
+  s.start('new verified user');await s.send();
+  assert.deepEqual(env.executions,['r','p']);
+  const [a,b]=env.receipts; assert.equal(a.decision.assessmentEligible,false);assert.equal(b.decision.targetTurn,first);
+  assert.equal(b.decision.protection,true);assert.equal(b.actualGroup,'primary');
+  assert.match(JSON.stringify(env.decisions[1]),/Host accepted distinct text/);
+  assert.ok(!JSON.stringify(env.decisions[1]).includes('"visible"'));
+  s.accepted();s.done();s.start();await s.send();
+  assert.equal(env.decisions[2].history_partial,true);assert.equal(env.decisions[2].preceding_stage.complete,true);
+  assert.doesNotMatch(JSON.stringify(env.receipts),/Host accepted distinct text|old verified user/);
+});
+for(const guard of ['unsettled transport','aborted turn','interrupted assistant','manual assistant','wrong turn','different plan','different session','surface clipped','manual interposed']) {
+  test(`ineligible previous execution: ${guard}`,async()=>{
+    const env=lab(), s=env.session();s.start();await s.send();
+    if(guard!=='unsettled transport')s.accepted({interrupted:guard==='interrupted assistant',model:guard==='manual assistant'?'r':'auto',corruptTurn:guard==='wrong turn'});
+    s.done(guard==='aborted turn'?'aborted':'completed');
+    if(guard==='different plan')env.setPlan(smart({complexPhrases:['new publication']}));
+    if(guard==='manual interposed'){s.start('manual task');s.accepted({model:'r'});s.done();}
+    if(guard==='surface clipped')s.messages.splice(1,1);
+    const next=guard==='different session'?env.session('another'):s;
+    next.start();await next.send();const r=env.receipts.at(-1);
+    assert.equal(env.decisions.at(-1).preceding_stage,null);assert.equal(r.decision.assessmentEligible,false);
+    assert.equal(r.decision.protection,false);assert.equal(r.actualCandidate,'r');
+  });
+}
+
+test('accepted tool continuation inherits group and prefers the previously successful fallback binding',async()=>{
+  const env=lab({plan:smart({ranking:{strategy:'manual',cacheAffinity:true}}),execute:async function*(opts){if(opts.model==='r')yield limited;else yield finish;}}),s=env.session();
+  s.start();await s.send();s.accepted({content:[{type:'tool-call',id:'call',name:'lookup',arguments:'SECRET ARGUMENT'}]});s.result();s.closeStep();s.nextStep();await s.send();
+  assert.deepEqual(env.executions,['r','backup','backup']);assert.equal(env.decisions.length,1);
+  assert.equal(env.receipts[1].decision.inherited,true);assert.equal(env.receipts[1].ranking.affinityApplied,true);
+  s.accepted();s.done();s.start();await s.send();
+  assert.equal(env.decisions[1].preceding_stage.group,'regular');assert.match(JSON.stringify(env.decisions[1]),/lookup/);
+  assert.doesNotMatch(JSON.stringify(env.decisions[1]),/SECRET ARGUMENT|MUST OMIT/);
+});
+
+test('a change of actual candidate between accepted steps makes the stage ambiguous',async()=>{
+  let count=0;
+  const env=lab({execute:async function*(opts){if(++count===2 && opts.model==='r')yield limited;else yield finish;}}),s=env.session();
+  s.start();await s.send();s.accepted({content:[{type:'tool-call',id:'call',name:'lookup',arguments:'{}'}]});s.result();s.closeStep();s.nextStep();await s.send();s.accepted();s.done();
+  s.start();await s.send();assert.equal(env.decisions[1].preceding_stage,null);assert.equal(env.receipts.at(-1).decision.assessmentEligible,false);
+});
+
+test('unknown current input and auxiliary calls do not dispatch a classifier',async()=>{
+  const env=lab(),s=env.session();s.start();await s.send({purpose:'session-title'});assert.equal(env.decisions.length,0);
+  await s.send({messages:[{role:'user',id:'synthetic',source:{kind:'runtime-context'},content:[{type:'text',text:'private injected instruction'}]}]});
+  assert.equal(env.decisions.length,0);assert.equal(env.receipts.at(-1).decision.fallback,true);
+});
+
+test('decision failure applies local fallback; parent cancellation does not start execution',async()=>{
+  const willAbort = new AbortController(); const env=lab({judge:()=>{willAbort.abort();throw Error('PRIVATE');}}),s=env.session();s.start();await s.send({signal:willAbort.signal});
+  assert.equal(env.receipts[0].status,'cancelled');assert.deepEqual(env.executions,[]);
+  const fail=lab({judge:()=>{throw Error('PRIVATE');}}), f=fail.session();f.start();await f.send();assert.equal(fail.receipts[0].decision.fallback,true);assert.equal(fail.executions[0],'r');assert.doesNotMatch(JSON.stringify(fail.receipts),/PRIVATE/);
+});
+
+test('custom category change isolates history and limits discovery to the selected route path',async()=>{
+  let category='write', p=.9;
+  const env=lab({plan:smart({mode:'custom_branches', defaultBranch:'review', branches:[
+    {id:'write',description:'writing',regular:['r'],primary:['p']},
+    {id:'review',description:'review',regular:['backup'],primary:['p']},
+  ], candidates:['r','backup','p'].map(id=>({...candidate(id),provider:id+'-binding'}))}), judge:()=>({...answer,pSimple:p,category})}),s=env.session();
+  s.start();await s.send();s.accepted();s.done();assert.deepEqual(env.executions,['r']);
+  assert.ok(!env.catalog.includes('backup-binding'));
+  env.prepared.length=0;env.catalog.length=0;category='review';s.start();await s.send();s.accepted();s.done();
+  const second=env.receipts[1];assert.equal(second.actualCandidate,'backup');assert.equal(second.decision.assessmentEligible,false);assert.equal(second.decision.category,'review');
+  assert.deepEqual(env.prepared.sort(),['backup','judge','p']);assert.ok(!env.catalog.includes('r-binding'));
+  env.prepared.length=0;env.catalog.length=0;p=.3;s.start();await s.send();assert.deepEqual(env.prepared,['judge','p']);assert.deepEqual(env.catalog,['classifier','p-binding']);
+});
+
+test('request deadline during classification terminates the user request without executing fallback',async()=>{
+  const keep=setInterval(()=>{},500);try {
+    const env=lab({deadlineMs:15,judge:()=>new Promise(()=>{})}),s=env.session();s.start();const frames=await s.send();
+    assert.equal(env.receipts[0].status,'timed_out');assert.equal(frames.at(-1).reason.failure.code,'ROUTE_DEADLINE');assert.deepEqual(env.executions,[]);
+  } finally {clearInterval(keep);}
+});

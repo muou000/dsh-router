@@ -1,6 +1,6 @@
 # DSH Router
 
-DSH Router 给聊天的模型选择器增加「自动」。会话保存这个选择，每次模型请求再根据已发布的计划决定实际候选。首版支持固定顺序和本地难度分组，目标宿主为 DSH `0.2.2-rc.5`。
+DSH Router 给聊天的模型选择器增加「自动」。0.2.0 支持固定顺序、按难度分组、自定义任务分支及免费优先。选组后，插件按请求检查候选资格，执行配置的排序和同分支故障接力。目标宿主为 DSH `0.2.2-rc.5`。
 
 ## 安装与使用
 
@@ -17,6 +17,28 @@ DSH Router 给聊天的模型选择器增加「自动」。会话保存这个选
 
 Regular 可以在候选耗尽后进入已配置的 Primary。直接选 Primary 时只尝试该组。每个冻结候选最多分派一次；仅在可接力故障且还未向宿主传出任何流片段时继续。已经传出文本、推理、工具或其他片段的请求在原尝试结算。用户取消会中止本次分派。候选适配器自身的 SDK 重试遵循供应商设置。
 
+### 进阶决策与排序
+
+- `custom_branches` 用 `branches` 声明各任务类别的 `id`、`description`、`regular` 以及可选的 `primary`。`defaultBranch` 指向默认类别。选组和故障接力限于所选类别。参见[含写作与审阅两个类别的完整计划](examples/advanced-plan.json)。
+- `free_first` 先按 `free` 数组尝试已明确标记 `free: true` 的候选，再按可选的 `primary` 列表兜底。若同时配置硬预算，免费来源也应明确给出 `quoteMicros: 0` 或可靠的零费率。免费资格和价格由计划维护者核实。
+- `ranking.strategy` 可选 `manual`（默认）、`quality_first` 或 `cheapest_with_rating_guard`。后两种使用候选的 `quality`（0–100）。质量优先先比评分、后比报价；成本优先先排除低于 `anchor` 评分快照减 `maxQualityGap` 的候选，再比报价与评分。缺少必需评分或锚点时记录排除原因，未知报价排在已知报价之后。完全并列时保留声明顺序。`cacheAffinity: true` 允许同计划、同类别和同组里上次实际成功的候选，在通过本次资格与质量门槛后提前。这是一种上下文复用偏好。
+
+`decision.type` 默认 `heuristic`。设为 `model` 时，`provider` 与 `model` 指定一个已在 DSH 配置的决策模型。每个符合条件的新用户轮次最多发起一次无工具的判定调用，并产生该模型的请求用量。决策模型判断本轮简单概率、上一段实际交付的能力分和历史问题延续概率。三个值的范围均为 0–1。默认 `simpleThreshold` 为 0.8，`competenceFloor` 为 0.5，`timeoutMs` 为 5000；能力分恰好 0.5 已达标。只有完整且匹配的前阶段评分可触发保护。延续概率低于 0.5 时回到本轮基础选择，相关性缺失时保留已成立的保护。
+
+`decision.type: "extension"` 使用自定义 HTTP 决策服务。填写 `endpoint` 的完整 HTTPS 地址，开发时可用回环 HTTP 地址。插件按 HiRoute Custom Decision v1 的请求形状发送 `route`、`latest_user`、`visible_conversation`、`history_partial`、`preceding_stage`。服务响应可选择计划里的 `category` 与 `group`。原生 DSH 决策模型使用结构化 JSON 回答。两种决策方式的输出校验、超时或连接失败都会按路由模式使用本地回退；用户取消会终止整个请求。
+
+例如，将计划中的 `decision` 字段设为下面的对象即可调用本机已运行的扩展。端点的部署与访问权限由维护者配置。
+
+```json
+{ "type": "extension", "endpoint": "http://127.0.0.1:9800/v1/decisions", "timeoutMs": 2500 }
+```
+
+启用这两种远程判定方式，即允许指定模型或扩展接收当前用户文本和有限的近期可见对话。文本中直接写入的秘密也可能随之发送。投影仅取允许的用户与助手文本、工具名称和粗粒度结果，附件使用占位标记。配置涉及敏感任务时可继续使用本地规则。常规任务的决策输入以当前已确认的用户消息为起点，历史保护使用同一会话中紧邻、可归属到相同计划的完整阶段。宿主重启、阶段中断、混合来源或压缩导致前驱缺失时，从新的已完成阶段重新积累证据。执行候选的硬预算与判定调用分别计费。HTTP 扩展支持 HTTPS 或本机回环 HTTP 的无认证 POST，单次请求和响应分别限 64 KiB。工具续接复用已验证的本轮决定。决策文本和历史正文仅用于本次判断；持久路由记录保留数值、类别、计划摘要、最终顺序和原因码。
+
+### 回放本会话的阈值
+
+在聊天中输入 `/router-replay 0.70`，或 `/router-replay 0.70 en`。它从当前会话最近 32 条记录中筛选同一活动计划下、具有有效简单概率且成功执行的独立模型决策。低分保护沿用当时的判断。结果列出纳入样本数、预计的 Regular/Primary 数量、受保护数量、改变分组的数量和各类排除计数。回放只在本地重新计算历史分组，不修改计划，也不调用模型。可用 `/router-history` 查看单次判定的实际概率和尝试顺序。
+
 ### 会话与宿主版本
 
 在 rc.5 中，原生手动选模还会更新部署默认值。插件通过受会话授权的命令保存自动意图，并提供独立的当前选择指示，避免把自动路由设为其他新会话的默认模型。原生请求头保存 `dsh-router/auto`，真实候选由插件记录。使用已有手动模型即可退出自动模式。停用插件前，可先将正在使用自动的会话切回已有模型。
@@ -24,5 +46,5 @@ Regular 可以在候选耗尽后进入已配置的 Primary。直接选 Primary �
 ## 开发与验证
 
 - 运行 `node --test test/*.test.cjs`（Node 22+）验证计划发布、分类、资格、失败接力、取消和会话隔离。
-- 在 DSH Desktop 的 PowerShell 环境运行 `pwsh -File test/integration/run.ps1`。该测试在临时 Web profile 中使用真实模型菜单和受控模型响应。[验收记录](docs/acceptance.md)
+- 在 DSH Desktop 的 PowerShell 环境运行 `pwsh -File test/integration/run.ps1`。原有场景和进阶套件共用隔离运行器。进阶套件另含受控决策模型和本机 HTTP 扩展。[基础验收](docs/acceptance.md) · [进阶验收](docs/advanced-acceptance.md)
 - 选模依据与首版边界见[HiRoute 决策研究](https://github.com/muou000/dsh-router/blob/a8f04588ca70aef3e61ce66561539c4516a3563e/docs/research/hiroute-decisions.md)、[开发方案](https://github.com/muou000/dsh-router/blob/a8f04588ca70aef3e61ce66561539c4516a3563e/docs/research/development-plan.md)和[实现地图](https://github.com/muou000/dsh-router/issues/17)。

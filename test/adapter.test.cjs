@@ -83,7 +83,9 @@ test('empty catalog / missing plan are distinct zero-attempt outcomes',async()=>
 test('same-turn tool continuation inherits the group and rechecks tools, image and catalog',async()=>{
   const r=setup({metadata: {r:{inputModalities:['text']},p:{inputModalities:['text','image']}},snapshot:planOf({candidates:[candidate('r'),candidate('p',{inputModalities:['text','image']})]})});
   const opts=r.begin('short question');await r.send(opts);
-  r.fire('tool/result',{});r.fire('step/start',{step:2});
+  r.fire('assistant/message',{turn:1,step:1,message:{id:'a1',role:'assistant',source:{kind:'model',provider:'dsh-router',model:'auto'},content:[{type:'tool-call',name:'read',id:'call1'}]}});
+  r.fire('tool/result',{turn:1,step:1,message:{id:'t1',role:'tool',source:{kind:'tool',callId:'call1'},toolCallId:'call1',content:[]}});
+  r.fire('step/end',{turn:1,step:1});r.fire('step/start',{turn:1,step:2});
   await r.send({...opts,tools:[{name:'read'}],messages:[...opts.messages,{role:'tool',content:[{type:'image',attachment:{id:'x'}}]}]});
   assert.equal(r.records[1].group,'regular');assert.deepEqual(r.records[1].ledger,['p']);assert.equal(r.records[1].step,2);
   assert.ok(r.records[1].source.includes('inherit'));assert.deepEqual(r.calls.map(c=>c.model),['r','p']);

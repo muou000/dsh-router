@@ -1,8 +1,8 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
-const { classify } = require('./classify.cjs');
-const { freezeCandidates } = require('./plan.cjs');
+const { decide } = require('./decision.cjs');
+const { freezeCandidates, selectedCandidateIds } = require('./plan.cjs');
 
 const PROVIDER = 'dsh-router';
 const MODEL = 'auto';
@@ -31,43 +31,147 @@ function abortable(op, signal) {
   });
 }
 
+// Retain only event offsets and routing identities between turns. Read text again from
+// the committed Session, where file and tool data still have their original types.
+const MAX_STAGE_EVENTS = 96;
+const MAX_IDLE_SESSIONS = 256;
+
+function rememberEvent(state, event) {
+  if (state.offsets.length < MAX_STAGE_EVENTS && Number.isSafeInteger(event.seq)) state.offsets.push(event.seq);
+  else state.complete = false;
+}
+
+function acceptAssistant(state, event) {
+  const { message, turn, step, interrupted } = event.data;
+  const receipt = state.pendingReceipt;
+  state.pendingReceipt = null;
+  state.toolProof = false;
+  state.toolError = false;
+  if (!receipt || receipt.status !== 'success' || receipt.step !== step || turn !== state.nativeTurn ||
+      step !== state.step || interrupted || message?.role !== 'assistant' || message.source?.kind !== 'model' ||
+      message.source.provider !== PROVIDER || message.source.model !== MODEL || !message.id || state.stepAccepted) {
+    state.complete = false;
+    return;
+  }
+  const identity = { planDigest: receipt.planDigest, category: receipt.decision.category,
+    group: receipt.actualGroup, candidateId: receipt.actualCandidate, selectedGroup: receipt.group };
+  if (state.executed && Object.keys(identity).some(key => identity[key] !== state.executed[key])) state.complete = false;
+  state.executed = identity;
+  state.assistantId = message.id;
+  state.stepAccepted = true;
+  for (const block of message.content ?? []) {
+    if (block.type !== 'tool-call') continue;
+    if (!block.id || state.pendingTools.has(block.id) || state.pendingTools.size >= MAX_STAGE_EVENTS) state.complete = false;
+    else state.pendingTools.add(block.id);
+  }
+  rememberEvent(state, event);
+}
+
 function turnTracker(ctx) {
   const active = new Map();
+  const completed = new Map();
   ctx.on('session/event', (session, event) => {
     const key = session.id;
     if (event.type === 'turn/start') {
-      active.set(key, { turn: event.seq, step: null, userId: null, previous: null, toolCount: 0, usedTools: 0 });
+      const prior = completed.get(key);
+      completed.delete(key); // A manual, failed or interrupted next turn consumes the old history, too.
+      active.set(key, { session, turn: event.seq, nativeTurn: event.data.turn, step: null, userId: null,
+        prior: prior?.nativeTurn + 1 === event.data.turn ? prior : null, previous: null,
+        toolCount: 0, usedTools: 0, offsets: [], pendingTools: new Set(), complete: true, stepClosed: true });
       return;
     }
     const state = active.get(key);
     if (!state) return;
-    if (event.type === 'turn/end') active.delete(key);
-    if (event.type === 'step/start') state.step = event.data?.step ?? null;
-    if (event.type === 'tool/result') state.toolCount++;
-    if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
-      state.userId = event.data.id;
-      state.previous = null;
-      state.usedTools = state.toolCount;
+    switch (event.type) {
+      case 'step/start':
+        if (!state.stepClosed || event.data.step !== (state.step ?? 0) + 1) state.complete = false;
+        state.step = event.data.step;
+        state.stepClosed = false;
+        state.stepAccepted = false;
+        state.pendingReceipt = null;
+        break;
+      case 'user/message':
+        if (event.data?.source?.kind !== 'user') break;
+        if (state.userId) { state.complete = false; state.prior = null; }
+        state.userId = event.data.id;
+        state.human = event.data;
+        state.previous = null;
+        state.usedTools = state.toolCount;
+        rememberEvent(state, event);
+        break;
+      case 'assistant/attempt': state.complete = false; break;
+      case 'assistant/message': acceptAssistant(state, event); break;
+      case 'tool/result': {
+        state.toolCount++;
+        const result = event.data.message;
+        if (!state.stepAccepted || event.data.turn !== state.nativeTurn || event.data.step !== state.step ||
+            result?.role !== 'tool' || !state.pendingTools.delete(result.toolCallId)) {
+          state.complete = false;
+          state.toolError = true;
+          state.toolProof = false;
+        } else if (!state.pendingTools.size && !state.toolError) state.toolProof = true;
+        rememberEvent(state, event);
+        break;
+      }
+      case 'step/end':
+        if (!state.stepAccepted || state.pendingTools.size || event.data.turn !== state.nativeTurn || event.data.step !== state.step) state.complete = false;
+        state.stepClosed = true;
+        break;
+      case 'turn/end':
+        if (event.data.turn === state.nativeTurn && event.data.reason?.kind === 'completed' && state.complete &&
+            state.stepClosed && state.stepAccepted && state.userId && state.assistantId && state.executed) {
+          completed.set(key, { ...state.executed, complete: true, turn: state.turn, nativeTurn: state.nativeTurn,
+            userId: state.userId, assistantId: state.assistantId, offsets: state.offsets });
+          if (completed.size > MAX_IDLE_SESSIONS) completed.delete(completed.keys().next().value);
+        }
+        active.delete(key);
+        break;
     }
   });
-  ctx.on('session/closed', session => active.delete(session.id));
+  ctx.on('session/closed', session => { active.delete(session.id); completed.delete(session.id); });
   return active;
 }
 
-function requestDecision(plan, opts, turn) {
+function historicalInput(turn, opts, plan) {
+  const prior = turn?.prior;
+  if (prior?.planDigest !== plan.digest || !turn?.session?.eventAt) return null;
+  const accepted = [];
+  for (const offset of prior.offsets) {
+    let ev;
+    try { ev = turn.session.eventAt(offset); } catch { return null; }
+    if (!ev || !['user/message','assistant/message','tool/result'].includes(ev.type)) return null;
+    const msg = ev.type === 'user/message' ? ev.data : ev.data.message;
+    if (!msg?.id || !['user', 'assistant', 'tool'].includes(msg.role)) return null;
+    accepted.push(msg);
+  }
+  // Only a continuous accepted prefix can be the scored stage. Compression or a
+  // replay that omits a step drops this optional evidence, leaving current routing usable.
+  const history = opts.messages.filter(m => m.role === 'assistant' || m.role === 'tool' || (m.role === 'user' && m.source?.kind === 'user'));
+  const start = history.length - accepted.length - 1;
+  if (start < 0 || history.at(-1)?.id !== turn.userId || accepted.some((msg,i) => history[start+i]?.id !== msg.id || history[start+i].role !== msg.role)) return null;
+  return { stage: prior, messages: accepted };
+}
+
+async function requestDecision(llm, plan, opts, turn, signal) {
   const purpose = opts.purpose === 'main' ? undefined : opts.purpose;
   const user = opts.messages.findLast(m => m.role === 'user' && m.source?.kind === 'user');
-  // A late-loaded plugin or an auxiliary call may see the old human message
-  // in history. Only a matching native event binds it to this turn.
   const current = !purpose && turn?.userId && user?.id === turn.userId ? user : undefined;
-  const text = current?.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
+  const native = current && turn.human?.role === 'user' ? turn.human : undefined;
+  const text = (native ?? current)?.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
   const continuation = Boolean(!purpose && turn?.previous && turn.toolCount > turn.usedTools);
-  const result = classify(plan, { text, purpose, continuation, previous: turn?.previous });
+  const evidence = current && !continuation ? historicalInput(turn, opts, plan) : null;
+  const messages = native ? [...(evidence?.messages ?? []),native] : [];
+  const previous = continuation && !turn.toolProof ? undefined : turn?.previous;
+  const result = await decide(plan, { text, purpose, continuation, previous, messages,
+    currentUserId: native?.id, precedingStage: evidence?.stage ?? null,
+    historyPartial: (turn?.nativeTurn ?? 1) > (evidence ? 2 : 1) }, { llm, signal });
+  const affinity = result.source === 'inherited' && turn.toolProof && turn.complete ? turn.executed : evidence?.stage;
   if (turn && !purpose) {
     turn.previous = result;
     turn.usedTools = turn.toolCount;
+    turn.toolProof = false;
   }
-  return result;
+  return { result, prior: evidence?.stage ?? null, affinity: affinity ?? null };
 }
 
 function requestSurface(opts) {
@@ -109,13 +213,14 @@ function contextWindow(llm, candidate, prepared, images, opts) {
   return Math.max(0, Math.min(...known) - extraTokens);
 }
 
-async function prepareLedger(llm, plan, group, opts, signal) {
+async function prepareLedger(llm, plan, decision, prior, opts, signal) {
   const { images, requirements } = requestSurface(opts);
   const catalogs = new Map();
   const facts = new Map();
   const calls = new Map();
   const { temperature, maxTokens, stop } = opts;
-  await Promise.all(plan.candidates.map(async candidate => {
+  const selected = selectedCandidateIds(plan, decision.group, decision.category);
+  await Promise.all(plan.candidates.filter(c => selected.has(c.id)).map(async candidate => {
     const { id, provider, model, reasoningEffort } = candidate;
     facts.set(id, { available: false });
     if (provider === PROVIDER) return;
@@ -134,7 +239,9 @@ async function prepareLedger(llm, plan, group, opts, signal) {
       // invalid/removed route affects its own eligibility only.
     }
   }));
-  return { ledger: freezeCandidates(plan, group, requirements, facts), calls };
+  const selection = { category: decision.category, preferredCandidateId: prior?.candidateId,
+    preferredGroup: prior?.group, preferredCategory: plan.mode === 'custom_branches' ? prior?.category : null, preferredPlanDigest: prior?.planDigest };
+  return { ledger: freezeCandidates(plan, decision.group, requirements, facts, selection), calls };
 }
 
 function candidateRequest(opts, call, signal) {
@@ -163,16 +270,28 @@ async function* dispatch(llm, opts, plan, turn, summary, signal) {
   if (!plan) { summary.status = 'missing_plan'; yield failure('PLAN_MISSING'); return; }
   signal.throwIfAborted();
   summary.planDigest = plan.digest;
-  const decision = requestDecision(plan, opts, turn);
+  const { result: decision, prior, affinity } = await requestDecision(llm, plan, opts, turn, signal);
+  const method = decision.source === 'inherited' ? 'inherited' : plan.mode === 'free_first' ? 'free_first' :
+    ['model','extension','fixed','auxiliary'].includes(decision.source) ? decision.source : 'heuristic';
+  summary.decision = { method, category: decision.category ?? null,
+    simpleProbability: decision.pSimple, threshold: decision.threshold ?? null,
+    competenceScore: decision.competence, applicability: decision.applicability,
+    protection: decision.protected, assessmentEligible: decision.assessmentEligible,
+    targetTurn: decision.assessmentEligible ? prior?.turn ?? null : null,
+    inherited: decision.source === 'inherited', fallback: Boolean(decision.decisionFallback), singleGroup: decision.singleGroup };
   Object.assign(summary, { group: decision.group, source: decision.source, reasonCodes: decision.reasonCodes });
-  const { calls, ledger } = await prepareLedger(llm, plan, decision.group, opts, signal);
+  const { calls, ledger } = await prepareLedger(llm, plan, decision, affinity, opts, signal);
   summary.ledger = ledger.candidates.map(c => c.id);
   summary.exclusions = ledger.exclusions;
+  summary.ranking = { ...ledger.ranking, positions: ledger.positions,
+    preferredCandidateId: ledger.ranking.affinityApplied ? affinity?.candidateId ?? null : null };
+  summary.actualGroup = null;
   if (!ledger.candidates.length) { summary.status = 'no_eligible_candidates'; yield failure('NO_ELIGIBLE'); return; }
   for (const candidate of ledger.candidates) {
     signal.throwIfAborted();
     const call = calls.get(candidate.id);
     summary.actualCandidate = candidate.id;
+    summary.actualGroup = ledger.positions.find(position => position.id === candidate.id).group;
     summary.actualRoute = routeOf(call.config);
     const attempt = { id: candidate.id, outcome: 'failed' };
     summary.attempts.push(attempt);
@@ -244,6 +363,10 @@ function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapt
       const signal = opts.signal ? AbortSignal.any([opts.signal, timer]) : timer;
       const turn = opts.purpose && opts.purpose !== 'main' ? null : active.get(opts.sessionId);
       const summary = newSummary(turn);
+      if (turn) {
+        if (turn.inFlight || turn.pendingReceipt) turn.complete = false;
+        turn.inFlight = (turn.inFlight ?? 0) + 1;
+      }
       let terminal;
       try {
         signal.throwIfAborted();
@@ -264,9 +387,12 @@ function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapt
           if (last) Object.assign(last, { outcome: 'cancelled', code: 'ABORTED' });
         }
         if (opts.sessionId) {
-          try { await record(opts.sessionId, summary); }
-          catch { terminal = failure('ROUTE_RECORD_FAILED'); }
+          try {
+            await record(opts.sessionId, summary);
+            if (turn && terminal && turn.step === summary.step) turn.pendingReceipt = summary;
+          } catch { terminal = failure('ROUTE_RECORD_FAILED'); }
         }
+        if (turn) turn.inFlight--;
       }
       yield terminal;
     }

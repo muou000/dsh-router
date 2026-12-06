@@ -1,0 +1,17 @@
+{
+  "plan": {
+    "mode": "custom_branches",
+    "decision": { "type": "model", "provider": "your-provider", "model": "your-decision-model", "simpleThreshold": 0.8, "competenceFloor": 0.5, "timeoutMs": 5000 },
+    "candidates": [
+      { "id": "quick", "provider": "your-provider", "model": "your-fast-model", "tools": true, "inputModalities": ["text"], "quality": 84, "quoteMicros": 900 },
+      { "id": "alternative", "provider": "your-provider", "model": "your-second-model", "tools": true, "inputModalities": ["text"], "quality": 87, "quoteMicros": 1300 },
+      { "id": "strong", "provider": "your-provider", "model": "your-primary-model", "tools": true, "inputModalities": ["text"], "quality": 92, "quoteMicros": 4000 }
+    ],
+    "defaultBranch": "general",
+    "branches": [
+      { "id": "general", "description": "日常写作与技术问答", "regular": ["alternative", "quick"], "primary": ["strong"] },
+      { "id": "review", "description": "审阅已经编写的方案或代码", "regular": ["strong"] }
+    ],
+    "ranking": { "strategy": "cheapest_with_rating_guard", "anchor": "strong", "maxQualityGap": 10, "cacheAffinity": true }
+  }
+}

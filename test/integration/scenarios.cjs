@@ -71,6 +71,16 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
     await send('regular-complex',complexPrompt,['regular'],'ACCEPT_regular_regular-complex',{reason:'completed'});
   }
   await automatic();
+  if (require('./advanced.cjs').suites.includes(suite)) {
+    await require('./advanced.cjs').scenarios({ suite, send, history });
+    if (suite === 'three-questions') {
+      await manual('primary');
+      fs.writeFileSync(path.join(scratch, 'flush-on-choice'), '1');
+      await automatic();
+      await until('advanced receipts persisted', () => rows().some(e => e.event === 'flushed'));
+    }
+    return;
+  }
   if (suite !== 'main') {
     if(suite==='missing') await until('configuration hint',()=>check(`/配置候选|publish a plan|configure.*plan/i.test(document.body.innerText)`));
     const marker = suite === 'missing' ? 'PLAN_MISSING' : 'NO_ELIGIBLE';

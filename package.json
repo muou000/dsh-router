@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-router",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Session-local automatic model selection for DeepSeek Harness",
   "private": true,
   "exports": {
@@ -10,7 +10,7 @@
     "./icon": "./icon.svg"
   },
   "engines": { "dsh": "0.2.2-rc.5" },
-  "files": ["index.cjs", "router", "locale", "icon.svg", "cordis.patch.yml", "examples/plan.json", "docs/acceptance.md", "README.md"],
+  "files": ["index.cjs", "router", "locale", "icon.svg", "cordis.patch.yml", "examples/plan.json", "examples/advanced-plan.json", "docs/acceptance.md", "docs/advanced-acceptance.md", "README.md"],
   "scripts": { "test": "node --test test/*.test.cjs" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

@@ -60,11 +60,13 @@ function readRows(root) {
   const file=path.join(root,'observations.jsonl');
   return fs.existsSync(file)?fs.readFileSync(file,'utf8').split('\n').filter(Boolean).map(line=>JSON.parse(line)):[];
 }
-function config(suite) {
+const advanced = require('./advanced.cjs');
+function config(suite, endpoint) {
+  if (advanced.suites.includes(suite)) return advanced.config(suite, endpoint);
   if (suite==='missing') return {};
   return {plan:{mode:'smart_saving', candidates:[['r','regular'],['p','primary']].map(([id,model])=>({id,model,provider:'acceptance-models',tools:suite!=='empty',inputModalities:['text'],contextWindow:100000})),regular:['r'],primary:['p']}};
 }
-function prepare(root, env, suite) {
+function prepare(root, env, suite, endpoint) {
   // The shipped launcher materializes its own version-matched default web profile.
   const boot=spawnSync(exe,[cli,'--profile','web','--dump-config'],{cwd:root,env,stdio:['ignore','ignore','pipe'],windowsHide:true});
   if(boot.status!==0)throw Error('Failed to seed scratch profile: '+boot.stderr);
@@ -81,8 +83,10 @@ function prepare(root, env, suite) {
     fs.cpSync(path.join(source,item),dest,{recursive:true,dereference:true});
   }
   const fixture=path.join(root,'candidates.cjs');fs.copyFileSync(path.join(__dirname,'candidates.cjs'),fixture);
+  fs.copyFileSync(path.join(__dirname,'advanced.cjs'),path.join(root,'advanced.cjs'));
+  fs.writeFileSync(path.join(root,'suite'),suite);
   const patch=path.join(root,'fixture.yml');
-  fs.writeFileSync(patch, `- id: dsh-router\n  config: ${JSON.stringify(config(suite))}\n- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n`);
+  fs.writeFileSync(patch, `- id: dsh-router\n  config: ${JSON.stringify(config(suite, endpoint))}\n- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n`);
   fs.writeFileSync(path.join(root,'scenario'),'startup');
   return patch;
 }
@@ -112,12 +116,33 @@ async function newPage(root,url) {
   return {rpc,evaluate,click,close(){ws.close();stop(p);}};
 }
 async function run(suite) {
-  const root=freshRoot(), env=environment(root), patch=prepare(root,env,suite);
+  const root = freshRoot();
+  const extension = suite === 'http-extension' ? await require('./extension-fixture.cjs').startExtension(root) : null;
+  try { await runProfile(suite, root, extension?.endpoint); }
+  finally { await extension?.close(); }
+}
+async function runProfile(suite, root, endpoint) {
+  const env = environment(root), patch = prepare(root, env, suite, endpoint);
   const live=await host(root,env,patch);
   const page=await newPage(root,live.url);
   try { await require('./scenarios.cjs')({...page,until,rows:()=>readRows(root),scratch:root,suite,totals:totalResults}); }
   catch(e) { console.error('Visible scratch-page tail:',(await page.evaluate('document.body.innerText')).slice(-1200).replaceAll(root,'[scratch]'));console.error('Observed events:',JSON.stringify(readRows(root).slice(-15)));throw e; }
   finally {page.close();stop(live.p);}
+  if (suite === 'three-questions') {
+    const before = readRows(root).length;
+    const cold = await host(root,env,patch,true);
+    const restored = readRows(root).slice(before);
+    const row = restored.find(r => r.event === 'cold');
+    assert.ok(row, 'new Host read back decision history');
+    for (const [report, regular, primary] of [[row.at80, 2, 2], [row.at70, 3, 1]]) {
+      for (const [field, count] of [['Included', 4], ['Regular', regular], ['Primary', primary], ['Protected', 1]]) {
+        assert.match(report, new RegExp(`\\b${field}: ${count}\\b`), `${field}: ${report}`);
+      }
+    }
+    assert.equal(restored.filter(r => ['call','judgment'].includes(r.event)).length, 0);
+    console.log('REPLAY', JSON.stringify({at80: row.at80, at70: row.at70}));
+    stop(cold.p);
+  }
   if(suite==='main') {
     const cold=await host(root,env,patch,true);const row=readRows(root).find(r=>r.event==='cold');
     assert.deepEqual(row.selected,{provider:'dsh-router',model:'auto'});assert.deepEqual(row.lastChoice,row.selected);
@@ -132,7 +157,13 @@ async function run(suite) {
 }
 async function main() {
   console.log('DSH',JSON.parse(fs.readFileSync(path.join(install,'package.json'),'utf8')).version,'Electron',process.versions.electron,pkg.name,pkg.version);
-  for (const suite of ['main','missing','empty']) await run(suite);
+  const available = ['main', 'missing', 'empty', ...advanced.suites];
+  const selected = process.env.ROUTER_TEST_SUITES?.split(',') ?? available;
+  for (const suite of selected) {
+    assert.ok(available.includes(suite), `Unknown ROUTER_TEST_SUITES value: ${suite}`);
+    await run(suite);
+  }
+  if (!selected.includes('main')) { console.log('PASS', JSON.stringify(totalResults)); return; }
   const sampleIds={fixedRegular:['regular-simple','regular-complex'],fixedPrimary:['primary-simple','primary-complex'],auto:['simple','complex']};
   const baseline=Object.fromEntries(Object.entries(sampleIds).map(([arm, ids])=>{
     const cases=totalResults.filter(r=>r.suite==='main' && ids.includes(r.scenario));

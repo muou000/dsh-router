@@ -1,6 +1,7 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { quality, normalizeRanking, rankingExclusion, rankGroup, quote } = require('./ranking.cjs');
 
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
@@ -46,14 +47,51 @@ function candidateOf(config) {
   for (const key of ['quoteMicros', 'inputPriceMicrosPerMillion', 'outputPriceMicrosPerMillion']) {
     if (config[key] !== undefined) candidate[key] = count(config[key], key);
   }
+  if (config.quality !== undefined) candidate.quality = quality(config.quality, 'candidate.quality');
+  if (config.free !== undefined) {
+    if (typeof config.free !== 'boolean') throw new TypeError('candidate.free must be boolean');
+    candidate.free = config.free;
+  }
   return candidate;
+}
+
+function groupIds(value, label, ids, required = false) {
+  const group = names(value === undefined ? [] : value, label);
+  if (required && !group.length) throw new TypeError(`required candidate group ${label} is empty`);
+  for (const id of group) if (!ids.has(id)) throw new TypeError(`unknown candidate id: ${id}`);
+  return group;
+}
+
+function compileBranches(config, ids) {
+  if (!Array.isArray(config.branches) || config.branches.length < 2 || config.branches.length > 16) {
+    throw new TypeError('custom_branches requires 2 to 16 branches');
+  }
+  const branchIds = new Set();
+  const branches = Array.from(config.branches, branch => {
+    record(branch, 'branch');
+    const id = name(branch.id, 'branch.id');
+    if (id === 'smart_saving' || !id.isWellFormed() || Array.from(id).length > 128) {
+      throw new TypeError('branch.id must be at most 128 Unicode scalars and cannot be smart_saving');
+    }
+    if (branchIds.has(id)) throw new TypeError(`duplicate branch id: ${id}`);
+    branchIds.add(id);
+    const description = branch.description;
+    if (typeof description !== 'string' || !description.trim() || description.length > 4096) {
+      throw new TypeError('branch.description must contain text of at most 4096 characters');
+    }
+    return { id, description: description.trim(),
+      regular: groupIds(branch.regular, `branch ${id}.regular`, ids, true),
+      primary: groupIds(branch.primary, `branch ${id}.primary`, ids) };
+  });
+  if (!branchIds.has(config.defaultBranch)) throw new TypeError('defaultBranch must be a published branch id');
+  return { branches, defaultBranch: config.defaultBranch };
 }
 
 /** Compile an immutable, detached snapshot. Group arrays own candidate order. */
 function compilePlan(config) {
   if (config == null) return null;
   record(config, 'plan');
-  if (!['fixed_model', 'smart_saving'].includes(config.mode)) throw new TypeError('unsupported plan mode');
+  if (!['fixed_model', 'smart_saving', 'custom_branches', 'free_first'].includes(config.mode)) throw new TypeError('unsupported plan mode');
   if (!Array.isArray(config.candidates) || !config.candidates.length || config.candidates.length > 64) throw new TypeError('plan requires 1 to 64 candidates');
   const candidates = Array.from(config.candidates, candidateOf);
   const ids = new Set();
@@ -65,14 +103,22 @@ function compilePlan(config) {
     ids.add(candidate.id);
     routes.add(route);
   }
-  const regular = names(config.regular, 'regular');
-  const primary = names(config.primary === undefined ? [] : config.primary, 'primary');
-  if (!regular.length || (config.mode === 'smart_saving' && !primary.length)) throw new TypeError('required candidate group is empty');
-  for (const id of [...regular, ...primary]) if (!ids.has(id)) throw new TypeError(`unknown candidate id: ${id}`);
+  const regular = groupIds(config.regular, 'regular', ids, config.mode === 'fixed_model' || config.mode === 'smart_saving');
+  const primary = groupIds(config.primary, 'primary', ids, config.mode === 'smart_saving');
   const complexPhrases = [...new Set(names(config.complexPhrases === undefined ? [] : config.complexPhrases, 'complexPhrases')
     .map(s => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ')))].sort();
+  // Preserve the legacy field order: old digests identify persisted decisions.
   const snapshot = { mode: config.mode, candidates, regular, primary, complexPhrases };
   if (config.budgetMicros !== undefined) snapshot.budgetMicros = count(config.budgetMicros, 'budgetMicros');
+  if (config.mode === 'custom_branches') Object.assign(snapshot, compileBranches(config, ids));
+  if (config.mode === 'free_first') {
+    snapshot.free = groupIds(config.free, 'free', ids, true);
+    const freeIds = new Set(candidates.filter(c => c.free === true).map(c => c.id));
+    for (const id of snapshot.free) if (!freeIds.has(id)) throw new TypeError(`free candidate ${id} requires free: true`);
+  }
+  const ranking = normalizeRanking(config.ranking, ids);
+  if (ranking !== undefined) snapshot.ranking = ranking;
+  if (config.decision != null) snapshot.decision = require('./extension.cjs').normalizeDecision(config.decision);
   snapshot.digest = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
   return frozen(snapshot);
 }
@@ -90,22 +136,7 @@ function knownCount(value) {
   return Number.isSafeInteger(value) && value >= 0;
 }
 
-function quote(candidate, facts, requirements) {
-  const value = facts.quoteMicros ?? candidate.quoteMicros;
-  if (value !== undefined) return knownCount(value) ? BigInt(value) : null;
-  let numerator = 0n;
-  for (const [price, tokens] of [
-    [candidate.inputPriceMicrosPerMillion, requirements.inputTokens],
-    [candidate.outputPriceMicrosPerMillion, requirements.outputTokens],
-  ]) {
-    if (price === 0 || tokens === 0) continue;
-    if (price === undefined || tokens === undefined) return null;
-    numerator += BigInt(tokens) * BigInt(price);
-  }
-  return (numerator + 999999n) / 1000000n;
-}
-
-function exclusion(candidate, facts, req, budget) {
+function exclusion(candidate, facts, req, budget, cost) {
   if (!facts || facts.available !== true) return 'route_unavailable';
   if (req.tools) {
     if (facts.tools === false || candidate.tools === false) return 'tools_unsupported';
@@ -122,36 +153,73 @@ function exclusion(candidate, facts, req, budget) {
     if (req.contextTokens > Math.min(...windows)) return 'context_exceeded';
   }
   if (budget !== undefined) {
-    const cost = quote(candidate, facts, req);
     if (cost === null) return 'quote_unknown';
     if (cost > BigInt(budget)) return 'budget_exceeded';
   }
   return null;
 }
 
-/** Evaluate exact published bindings for this request and freeze their attempt order. */
-function freezeCandidates(snapshot, group, requirements = {}, catalogFacts) {
+function selectPath(snapshot, requested, category) {
+  if (snapshot.mode === 'free_first') return { category: null, groups: [['free', snapshot.free], ['primary', snapshot.primary]] };
+  if (requested !== 'regular' && requested !== 'primary') throw new TypeError('unknown candidate group');
+  if (snapshot.mode === 'fixed_model') return { category: null, groups: [['regular', snapshot.regular]] };
+  const branch = snapshot.mode === 'custom_branches'
+    ? snapshot.branches.find(b => b.id === category) ?? snapshot.branches.find(b => b.id === snapshot.defaultBranch)
+    : null;
+  const { regular, primary } = branch ?? snapshot;
+  const groups = requested === 'primary' && primary.length ? [['primary', primary]] : [['regular', regular], ['primary', primary]];
+  return { category: branch?.id ?? 'smart_saving', groups };
+}
+
+function selectedCandidateIds(snapshot, group, category) {
+  const path = selectPath(snapshot, group, category);
+  return new Set(path.groups.flatMap(([, ids]) => ids));
+}
+
+/** Evaluate exact bindings for this request. Each selected group owns its own ordering. */
+function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, context = {}) {
   if (!snapshot) throw new TypeError('a published plan is required');
-  if (group !== 'regular' && group !== 'primary') throw new TypeError('unknown candidate group');
   if (!(catalogFacts instanceof Map)) throw new TypeError('catalogFacts must be a Map keyed by candidate id');
   validateRequirements(requirements);
   const budgets = [snapshot.budgetMicros, requirements.budgetMicros].filter(v => v !== undefined);
   const budget = budgets.length ? Math.min(...budgets) : undefined;
-  const effectiveGroup = snapshot.mode === 'fixed_model' ? 'regular' : group;
-  const order = snapshot.mode === 'fixed_model' ? snapshot.regular : effectiveGroup === 'primary'
-    ? snapshot.primary : [...snapshot.regular, ...snapshot.primary];
+  const { category, groups } = selectPath(snapshot, group, context.category);
+  const startGroup = groups[0][0];
+  const strategy = snapshot.ranking?.strategy ?? 'manual';
   const byId = new Map(snapshot.candidates.map(c => [c.id, c]));
+  const anchor = byId.get(snapshot.ranking?.anchor)?.quality;
+  const match = snapshot.ranking?.cacheAffinity && context.preferredGroup === startGroup
+    && (snapshot.mode !== 'custom_branches' || context.preferredCategory === category)
+    && (context.preferredPlanDigest === undefined || context.preferredPlanDigest === snapshot.digest);
   const seen = new Set();
   const candidates = [];
+  const positions = [];
   const exclusions = [];
-  for (const id of order) {
-    const candidate = byId.get(id);
-    const reason = seen.has(id) ? 'duplicate_candidate' : exclusion(candidate, catalogFacts.get(id), requirements, budget);
-    seen.add(id);
-    if (reason) exclusions.push({ id, reason });
-    else candidates.push(candidate);
+  let affinityApplied = false;
+  for (const [groupId, ids] of groups) {
+    const rows = [];
+    for (const id of ids) {
+      const candidate = byId.get(id);
+      const facts = catalogFacts.get(id);
+      const cost = facts ? quote(candidate, facts, requirements) : null;
+      const reason = seen.has(id) ? 'duplicate_candidate' : exclusion(candidate, facts, requirements, budget, cost)
+        ?? rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap);
+      seen.add(id);
+      if (reason) exclusions.push({ id, reason });
+      else rows.push({ candidate, cost });
+    }
+    const preferredId = match && groupId === startGroup ? context.preferredCandidateId : undefined;
+    for (const row of rankGroup(rows, strategy, preferredId)) {
+      const { candidate, cost, affinity } = row;
+      const reasonCodes = [strategy];
+      if (cost === null && strategy !== 'manual') reasonCodes.push('cost_unknown');
+      if (affinity) { reasonCodes.push('cache_affinity'); affinityApplied = true; }
+      candidates.push(candidate);
+      positions.push({ id: candidate.id, group: groupId, quality: candidate.quality ?? null, costMicros: cost?.toString() ?? null, reasonCodes });
+    }
   }
-  return frozen({ candidates, exclusions, digest: snapshot.digest, group: effectiveGroup });
+  return frozen({ candidates, exclusions, digest: snapshot.digest, group: startGroup, category, positions,
+    ranking: { strategy, affinityApplied } });
 }
 
-module.exports = { compilePlan, freezeCandidates };
+module.exports = { compilePlan, freezeCandidates, selectedCandidateIds };

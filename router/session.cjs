@@ -33,7 +33,28 @@ function formatHistory(records, lang) {
       list([row.source, ...(row.reasonCodes || [])].filter(Boolean)), list(row.ledger),
       list(row.exclusions, item => `${item.id} (${item.reason})`),
       list(row.attempts, item => `${item.id} (${item.code || item.outcome})`), actual, row.status];
-    return fields.map((key, i) => `${key}: ${values[i] ?? '—'}`).join(' · ');
+    const fieldsOfRow = fields.map((key, i) => `${key}: ${values[i] ?? '—'}`);
+    const d = row.decision;
+    if (d) {
+      const evidence = [d.method, d.category,
+        d.simpleProbability == null ? null : `P(simple)=${d.simpleProbability}`,
+        d.threshold == null ? null : `threshold=${d.threshold}`,
+        d.competenceScore == null ? null : `competence=${d.competenceScore}`,
+        d.applicability == null ? null : `applicability=${d.applicability}`,
+        d.protection ? (lang === 'en' ? 'historical protection' : '历史低分保护') : null,
+      ].filter(value => value != null);
+      fieldsOfRow.push(`${lang === 'en' ? 'Decision' : '决策'}: ${evidence.join(' / ')}`);
+    }
+    if (row.ranking) {
+      const positions = (row.ranking.positions || []).map(p => {
+        const facts = [...(p.reasonCodes || [])];
+        if (p.quality != null) facts.push(`quality=${p.quality}`);
+        if (p.costMicros != null) facts.push(`quoteMicros=${p.costMicros}`);
+        return `${p.id}[${p.group}](${facts.join(', ')})`;
+      });
+      fieldsOfRow.push(`${lang === 'en' ? 'Ranking' : '排序'}: ${[row.ranking.strategy, ...positions].join(' → ')}`);
+    }
+    return fieldsOfRow.join(' · ');
   }).join('\n');
 }
 
@@ -52,6 +73,7 @@ async function registerSession(ctx, { getPlan, readHistory }) {
     if (!await selectAuto(ctx.llm, agent, signal)) return { kind: 'error', text: copy[lang].changed };
     return { kind: 'success', text: getPlan() ? copy[lang].selected : `[PLAN_MISSING] ${copy[lang].missing}` };
   });
+  ctx.commands.register(require('./replay.cjs').replayCommand({ getPlan, readHistory }));
   command('router-history', 'Show this session’s recent automatic routing choices', (agent, lang) => ({
     kind: 'success', text: formatHistory(readHistory(agent.session.id), lang),
   }));

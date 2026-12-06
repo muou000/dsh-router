@@ -39,6 +39,21 @@ function recordSchema(z) {
     exclusions: z.array(z.object({ id: name, reason: code })).max(128),
     attempts: z.array(z.object({ id: name, outcome: code, code: code.optional() })).max(64),
     actualCandidate: name.nullable(), actualRoute: z.object({ provider: name, model: name, reasoningEffort: name.optional() }).nullable().optional(),
+    actualGroup: name.nullable().optional(),
+    decision: z.object({
+      method: code, category: name.nullable().optional(),
+      simpleProbability: z.number().min(0).max(1).nullable().optional(),
+      threshold: z.number().min(0).max(1).nullable().optional(),
+      competenceScore: z.number().min(0).max(1).nullable().optional(),
+      applicability: z.number().min(0).max(1).nullable().optional(),
+      protection: z.boolean(), inherited: z.boolean(), fallback: z.boolean(),
+      assessmentEligible: z.boolean().optional(), targetTurn: z.number().int().nullable().optional(),
+      singleGroup: z.boolean(),
+    }).optional(),
+    ranking: z.object({
+      strategy: code, preferredCandidateId: name.nullable().optional(), affinityApplied: z.boolean(),
+      positions: z.array(z.object({ id: name, group: code, quality: z.number().min(0).max(100).nullable(), costMicros: z.string().regex(/^\d{1,48}$/).nullable(), reasonCodes: z.array(code).max(16) })).max(64).optional(),
+    }).optional(),
     status: code, responseStarted: z.boolean(),
   });
 }
