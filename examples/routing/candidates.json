@@ -1,0 +1,47 @@
+{
+  "snapshot": {"plan_id": "routing-lab", "revision": 1},
+  "candidates": {
+    "sub": {"provider": "lab-sub", "model": "example-mini", "source": "subscription", "binding": "bind-S", "credentials": ["s1", "s2"], "tools": false, "context": 8000, "rating": null, "cost": null, "quote": null},
+    "api": {"provider": "lab-pay", "model": "example-mini", "source": "paid", "binding": "bind-A", "credentials": ["a1"], "tools": true, "context": 8000, "rating": 80, "cost": 5, "quote": 7},
+    "pro": {"provider": "lab-pro", "model": "example-large", "source": "paid", "binding": "bind-P", "credentials": ["p1"], "tools": true, "context": 32000, "rating": 80, "cost": 5, "quote": 7}
+  },
+  "groups": {
+    "only": {"order": "manual", "ids": ["sub"]},
+    "fixed": {"order": "manual", "ids": ["sub", "api"]},
+    "tie": {"order": "quality_first", "ids": ["pro", "api", "sub"]},
+    "regular": {"order": "manual", "ids": ["sub"]},
+    "primary": {"order": "manual", "ids": ["pro"]}
+  },
+  "paths": {
+    "only": ["only"], "fixed": ["fixed"], "tie": ["tie"],
+    "regular": ["regular", "primary"], "primary": ["primary"]
+  },
+  "cases": [
+    {"id":"single", "path":"only", "events":["ok"],
+     "expected":{"ledger":["sub"], "excluded":{}, "attempts":["sub/s1"], "status":"success"}},
+    {"id":"two-sources", "path":"fixed", "events":["retryable_transport","ok"],
+     "expected":{"ledger":["sub","api"], "excluded":{}, "attempts":["sub/s1","api/a1"], "status":"success"}},
+    {"id":"needs-tools", "path":"fixed", "request":{"tools":true}, "events":["ok"],
+     "expected":{"ledger":["api"], "excluded":{"fixed/sub":"tools_unsupported"}, "attempts":["api/a1"], "status":"success"}},
+    {"id":"tied-rank", "path":"tie", "events":["ok"],
+     "expected":{"ledger":["pro","api"], "excluded":{"tie/sub":"rating_unknown"}, "attempts":["pro/p1"], "status":"success"}},
+    {"id":"all-excluded", "path":"fixed", "request":{"tools":true,"paid_ceiling":6}, "events":[],
+     "expected":{"ledger":[], "excluded":{"fixed/sub":"tools_unsupported","fixed/api":"paid_quote_over_ceiling"}, "attempts":[], "status":"no_eligible_candidates"}},
+    {"id":"regular-to-primary", "path":"regular", "events":["retryable_transport","ok"],
+     "expected":{"ledger":["sub","pro"], "excluded":{}, "attempts":["sub/s1","pro/p1"], "status":"success"}},
+    {"id":"primary-exhausted", "path":"primary", "events":["retryable_transport"],
+     "expected":{"ledger":["pro"], "excluded":{}, "attempts":["pro/p1"], "status":"exhausted"}},
+    {"id":"credential-relay", "path":"regular", "events":["retryable_quota","retryable_quota","ok"],
+     "expected":{"ledger":["sub","pro"], "excluded":{}, "attempts":["sub/s1","sub/s2","pro/p1"], "status":"success"}},
+    {"id":"stream-already-visible", "path":"regular", "events":["chunk_then_error"],
+     "expected":{"ledger":["sub","pro"], "excluded":{}, "attempts":["sub/s1"], "status":"interrupted_after_output"}},
+    {"id":"permanent-error", "path":"fixed", "events":["invalid_request"],
+     "expected":{"ledger":["sub","api"], "excluded":{}, "attempts":["sub/s1"], "status":"terminal_failure"}},
+    {"id":"unknown-facts", "path":"fixed", "request":{"tools":true,"paid_ceiling":9}, "facts":{"sub":{"tools":null},"api":{"quote":null}}, "events":[],
+     "expected":{"ledger":[], "excluded":{"fixed/sub":"tools_unknown","fixed/api":"paid_quote_unknown"}, "attempts":[], "status":"no_eligible_candidates"}},
+    {"id":"unknown-unit-cost", "path":"tie", "facts":{"pro":{"cost":null}}, "events":["ok"],
+     "expected":{"ledger":["api","pro"], "excluded":{"tie/sub":"rating_unknown"}, "attempts":["api/a1"], "status":"success"}},
+    {"id":"context-limit", "path":"regular", "request":{"total_tokens":16000}, "events":["ok"],
+     "expected":{"ledger":["pro"], "excluded":{"regular/sub":"context_exceeded"}, "attempts":["pro/p1"], "status":"success"}}
+  ]
+}
