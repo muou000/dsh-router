@@ -12,4 +12,7 @@ exports.apply = async (ctx, config) => {
   const { record, readHistory } = await openHistory(ctx);
   await registerAdapter(ctx, { getPlan, record });
   await registerSession(ctx, { getPlan, readHistory });
+  ctx.inject(['settings'], settingsCtx => {
+    settingsCtx.effect(() => settingsCtx.settings.configure({ auto: false }, ctx.fiber));
+  });
 };

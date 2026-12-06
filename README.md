@@ -1,11 +1,11 @@
 # DSH Router
 
-DSH Router 给聊天的模型选择器增加「自动」。0.2.0 支持固定顺序、按难度分组、自定义任务分支及免费优先。选组后，插件按请求检查候选资格，执行配置的排序和同分支故障接力。目标宿主为 DSH `0.2.2-rc.5`。
+DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、按难度分组、自定义任务分支及免费优先。选组后，插件按请求检查候选资格，执行配置的排序和同分支故障接力。目标宿主为 DSH `0.2.2-rc.5`。
 
 ## 安装与使用
 
-1. 在 DSH 的 **插件 → 添加插件** 中输入 npm 包名 `@muou000/dsh-router`，安装并启用 **自动模型选择**。本地开发也可以选择仓库的包根目录。
-2. 在插件设置中保存 `plan`。把[双组配置示例](examples/plan.json)中的 `provider`、`model` 换成宿主已启用的精确标识。候选之间可以使用不同的供应商。API key 等连接凭据由各供应商插件管理。
+1. 在 DSH 的 **插件 → 添加插件** 中安装并启用 `@muou000/dsh-router` 0.2.1 或更新版本。本地开发也可以选择仓库的包根目录。
+2. 打开 **设置 → 自动模型选择**。选择路由策略，添加已在 DSH 配置的候选模型，设置每组的尝试顺序，然后点击 **发布方案**。页面会载入已保存的计划。校验失败时会保留草稿，成功保存后从下一次路由决定起生效。API key 等连接凭据由各供应商插件管理。
 3. 在会话模型菜单选择 **自动**，也可输入 `/router-auto`。没有活动计划时，会话会提示配置。切换到具体模型后，下次请求使用手动选择。
 4. 通过 **路由记录** 或 `/router-history` 查看该会话最近 32 个请求的组别、原因、冻结顺序、尝试及实际候选。历史记录单独保存在 DSH 的存储域中，不保存提示和回答正文。
 
@@ -51,4 +51,5 @@ Regular 可以在候选耗尽后进入已配置的 Primary。直接选 Primary �
 
 - 运行 `node --test test/*.test.cjs`（Node 22+）验证计划发布、分类、资格、失败接力、取消和会话隔离。
 - 在 DSH Desktop 的 PowerShell 环境运行 `pwsh -File test/integration/run.ps1`。原有场景和进阶套件共用隔离运行器。进阶套件另含受控决策模型和本机 HTTP 扩展。[基础验收](docs/acceptance.md) · [进阶验收](docs/advanced-acceptance.md)
+- 只验收设置保存时，在 PowerShell 设置 `$env:ROUTER_TEST_SUITES = 'settings'` 后运行同一个脚本。此场景覆盖发布、无效值与过期写入拒绝，以及重启后回读。
 - 选模依据与首版边界见[HiRoute 决策研究](https://github.com/muou000/dsh-router/blob/a8f04588ca70aef3e61ce66561539c4516a3563e/docs/research/hiroute-decisions.md)、[开发方案](https://github.com/muou000/dsh-router/blob/a8f04588ca70aef3e61ce66561539c4516a3563e/docs/research/development-plan.md)和[实现地图](https://github.com/muou000/dsh-router/issues/17)。

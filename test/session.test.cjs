@@ -86,7 +86,9 @@ function browser(commandText = '') {
   } });
   let snapshot;
   const stores = new Map();
-  module.apply({ effect: f => f(), locale: { register: () => {}, getLocale: () => 'en' },
+  module.apply({
+    // This fixture has conversation services only, so the settings child stays inactive.
+    inject: () => {}, effect: f => f(), locale: { register: () => {}, getLocale: () => 'en' },
     slots: { inject: (_, f) => f(), register: (def, view) => slots.set(def.name,{ def, view }) },
     remote: { commands: { async execute(...args) { executed.push(args); return {ok:true,value:{result:{kind:'success',text:commandText}}}; } } },
     modelDirectories: { directoryFor: id => {

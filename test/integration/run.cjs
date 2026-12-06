@@ -11,7 +11,7 @@ const source = path.resolve(__dirname, '../..');
 const install = process.env.DSH_INSTALL_DIR;
 const exe = process.env.DSH_NODE_EXECUTABLE || process.execPath;
 const browser = process.env.ROUTER_TEST_BROWSER || path.join(process.env.ProgramFiles || '', 'Google/Chrome/Application/chrome.exe');
-if (!install || !fs.existsSync(browser)) throw Error('Set DSH_INSTALL_DIR, DSH_NODE_EXECUTABLE and ROUTER_TEST_BROWSER to the installed CLI, runtime and Chromium executable.');
+if (!install) throw Error('Set DSH_INSTALL_DIR and DSH_NODE_EXECUTABLE to the installed CLI and runtime.');
 const cli = path.join(install, 'lib', 'bin.js');
 const pkg = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
 assert.equal(pkg.name, '@muou000/dsh-router');
@@ -86,7 +86,9 @@ function prepare(root, env, suite, endpoint) {
   fs.copyFileSync(path.join(__dirname,'advanced.cjs'),path.join(root,'advanced.cjs'));
   fs.writeFileSync(path.join(root,'suite'),suite);
   const patch=path.join(root,'fixture.yml');
-  fs.writeFileSync(patch, `- id: dsh-router\n  config: ${JSON.stringify(config(suite, endpoint))}\n- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n`);
+  const routerOverride = suite === 'settings' ? '' : `- id: dsh-router\n  config: ${JSON.stringify(config(suite, endpoint))}\n`;
+  if (suite === 'settings') fs.copyFileSync(path.join(__dirname, 'settings.cjs'), path.join(root, 'settings.cjs'));
+  fs.writeFileSync(patch, `${routerOverride}- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n`);
   fs.writeFileSync(path.join(root,'scenario'),'startup');
   return patch;
 }
@@ -97,7 +99,12 @@ async function host(root,env,patch,cold=false) {
   try {
     url=await until('isolated DSH startup',()=>{if(p.exitCode!==null)throw Error(`DSH exited ${p.exitCode}`);return log.match(/dsh web:\s*(http:\/\/127\.0\.0\.1:\d+\/[^\s\x1b]+)/)?.[1];},50000);
     assert.equal(new URL(url).port,String(port));
-    await until('candidate fixture',()=>readRows(root).some(r=>r.event===(cold?'cold':'ready')));
+    await until('candidate fixture', () => {
+      const rows = readRows(root);
+      const failed = rows.find(row => row.event === 'settings-failed');
+      if (failed) throw Error(failed.message);
+      return rows.some(row => row.event === (cold ? 'cold' : 'ready'));
+    });
   } catch(e) {
     console.error(log.split('\n').filter(s=>/error|unsupported|fail|router/i.test(s)).slice(-15).join('\n').replace(/https?:\/\/\S+/g,'[url]').replaceAll(root,'[scratch]')); throw e;
   }
@@ -124,6 +131,13 @@ async function run(suite) {
 async function runProfile(suite, root, endpoint) {
   const env = environment(root), patch = prepare(root, env, suite, endpoint);
   const live=await host(root,env,patch);
+  if (suite === 'settings') {
+    stop(live.p);
+    const cold = await host(root,env,patch,true);
+    stop(cold.p);
+    console.log('SETTINGS', 'published, invalid and stale writes rejected, restored after Host restart');
+    return;
+  }
   const page=await newPage(root,live.url);
   try { await require('./scenarios.cjs')({...page,until,rows:()=>readRows(root),scratch:root,suite,totals:totalResults}); }
   catch(e) { console.error('Visible scratch-page tail:',(await page.evaluate('document.body.innerText')).slice(-1200).replaceAll(root,'[scratch]'));console.error('Observed events:',JSON.stringify(readRows(root).slice(-15)));throw e; }
@@ -157,8 +171,11 @@ async function runProfile(suite, root, endpoint) {
 }
 async function main() {
   console.log('DSH',JSON.parse(fs.readFileSync(path.join(install,'package.json'),'utf8')).version,'Electron',process.versions.electron,pkg.name,pkg.version);
-  const available = ['main', 'missing', 'empty', ...advanced.suites];
+  const available = ['main', 'missing', 'empty', 'settings', ...advanced.suites];
   const selected = process.env.ROUTER_TEST_SUITES?.split(',') ?? available;
+  if (selected.some(suite => suite !== 'settings') && !fs.existsSync(browser)) {
+    throw Error('Set ROUTER_TEST_BROWSER to the Chromium executable for browser scenarios.');
+  }
   for (const suite of selected) {
     assert.ok(available.includes(suite), `Unknown ROUTER_TEST_SUITES value: ${suite}`);
     await run(suite);

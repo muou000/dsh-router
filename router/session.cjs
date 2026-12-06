@@ -5,7 +5,7 @@ const { selectAuto } = require('./model-selection.cjs');
 const copy = {
   en: {
     selected: 'This session now uses Auto.',
-    missing: 'Auto is selected. Configure the router’s candidates and publish a plan before sending a message.',
+    missing: 'Auto is selected. Go to Settings → Automatic model selection to configure candidates and publish a plan before sending a message.',
     changed: 'The model changed while Auto was being selected. Open the menu and try again.',
     empty: 'No automatic routing records for this session yet.',
     usage: 'Optional argument: en or zh.',
@@ -13,7 +13,7 @@ const copy = {
   },
   zh: {
     selected: '本会话已选择自动。',
-    missing: '本会话已选择自动。请先在插件设置中配置候选并发布计划，再发送消息。',
+    missing: '本会话已选择自动。请先在「设置 → 自动模型选择」中配置候选并发布计划，再发送消息。',
     changed: '操作期间选择已改变，请重新打开模型菜单后再选。',
     empty: '本会话还没有自动路由记录。',
     usage: '可选参数为 en 或 zh。',
