@@ -1,0 +1,12 @@
+{
+  "plan": {
+    "mode": "smart_saving",
+    "candidates": [
+      {"id":"quick","provider":"your-provider","model":"your-fast-model","tools":true,"inputModalities":["text"]},
+      {"id":"strong","provider":"your-provider","model":"your-primary-model","tools":true,"inputModalities":["text"]}
+    ],
+    "regular":["quick"],
+    "primary":["strong"],
+    "complexPhrases":["迁移方案", "architecture review"]
+  }
+}
