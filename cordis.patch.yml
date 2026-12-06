@@ -1,5 +1,5 @@
 - insert:
     - id: dsh-router
-      name: '@local/dsh-router'
+      name: '@muou000/dsh-router'
       config:
         plan: null

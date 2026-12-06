@@ -14,7 +14,7 @@ const browser = process.env.ROUTER_TEST_BROWSER || path.join(process.env.Program
 if (!install || !fs.existsSync(browser)) throw Error('Set DSH_INSTALL_DIR, DSH_NODE_EXECUTABLE and ROUTER_TEST_BROWSER to the installed CLI, runtime and Chromium executable.');
 const cli = path.join(install, 'lib', 'bin.js');
 const pkg = JSON.parse(fs.readFileSync(path.join(source, 'package.json'), 'utf8'));
-assert.equal(pkg.name, '@local/dsh-router');
+assert.equal(pkg.name, '@muou000/dsh-router');
 const totalResults = [];
 const procs = new Set();
 const roots = new Set();

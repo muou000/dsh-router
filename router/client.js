@@ -1,6 +1,6 @@
 // DSH browser artifact. The shell supplies React and the slot/locale/Remote services.
 window.__ModuleLoader__.load({
-  id: '@local/dsh-router',
+  id: '@muou000/dsh-router',
   factory(require) {
     const React = require('react');
     const h = React.createElement;
