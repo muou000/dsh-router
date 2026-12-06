@@ -73,7 +73,7 @@ test('history can only read the receiving session and emits bounded, allowlisted
 });
 
 // Exercise the shipped browser factory through its slot registration contract.
-function browser() {
+function browser(commandText = '') {
   const slots = new Map(), executed = [];
   let module;
   const react = {
@@ -85,11 +85,14 @@ function browser() {
     __ModuleLoader__: { load(value) { module = value.factory(name => { assert.equal(name,'react'); return react; }); } },
   } });
   let snapshot;
-  const store = { getSnapshot: () => snapshot };
+  const stores = new Map();
   module.apply({ effect: f => f(), locale: { register: () => {}, getLocale: () => 'en' },
     slots: { inject: (_, f) => f(), register: (def, view) => slots.set(def.name,{ def, view }) },
-    remote: { commands: { async execute(...args) { executed.push(args); return {ok:true,value:{result:{kind:'success'}}}; } } },
-    modelDirectories: { directoryFor: () => ({ store }) }, sessions: { subagentAddress: id => id === 'child' ? {} : undefined },
+    remote: { commands: { async execute(...args) { executed.push(args); return {ok:true,value:{result:{kind:'success',text:commandText}}}; } } },
+    modelDirectories: { directoryFor: id => {
+      if (!stores.has(id)) stores.set(id, { getSnapshot: () => snapshot });
+      return {store:stores.get(id)};
+    } }, sessions: { subagentAddress: id => id === 'child' ? {} : undefined },
   });
   function render(name, current, routable, sessionId='one', allowed=true) {
     snapshot = { current, routable, pending:null, status:'ready' };
@@ -115,4 +118,16 @@ test('exactly one Auto action appears for a known or missing selection and calls
   assert.equal(render(toolbar,manual,false).children[0].props['data-dsh-router-auto'],'initial');
   assert.equal(render(menu,manual,true,'child'),null);
   assert.equal(render(menu,manual,true,'one',false),null);
+});
+
+test('missing-plan guidance survives menu dismissal and stays in the initiating session', async () => {
+  const { render } = browser('[PLAN_MISSING] Configure candidates and publish a plan.');
+  const menu = render('conversation.input.model.options', { provider:'manual', model:'A' }, true);
+  await menu.children[0].props.onClick();
+  const toolbar = id => render('conversation.input.left', AUTO, false, id);
+  assert.equal(toolbar('one').children[1].props.role, 'status');
+  assert.match(toolbar('one').children[1].children[0], /publish a plan/);
+  assert.equal(toolbar('two').children[1], null);
+  toolbar('one').children[1].children[1].props.onClick();
+  assert.equal(toolbar('one').children[1], null);
 });

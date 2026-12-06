@@ -12,8 +12,25 @@ window.__ModuleLoader__.load({
     const base = { font: 'inherit', color: 'inherit', cursor: 'pointer', border: 0, background: 'transparent' };
     const menuStyle = { ...base, display: 'block', width: '100%', textAlign: 'start', padding: '6px 12px' };
 
+    // Selection can unmount the menu before its command settles. Both slots for
+    // one session share the directory store; its lifetime owns this UI notice.
+    const notices = new WeakMap();
+    function noticeFor(store) {
+      if (notices.has(store)) return notices.get(store);
+      let value = '';
+      const listeners = new Set();
+      const notice = {
+        subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+        snapshot() { return value; },
+        set(next) { if (next !== value) { value = next; for (const fn of listeners) fn(); } },
+      };
+      notices.set(store, notice);
+      return notice;
+    }
     function Option({ store, run, t, useAccess, useInput, available, inMenu, locked, dismiss, reportFailure }) {
       const state = React.useSyncExternalStore(listener => store.subscribe(listener), () => store.getSnapshot());
+      const notice = noticeFor(store);
+      const guidance = React.useSyncExternalStore(notice.subscribe, notice.snapshot);
       const allowed = useAccess('commands/execute');
       const inputBusy = useInput(s => ['adjudicating', 'submitting', 'sending'].includes(s.phase));
       const [pending, setPending] = React.useState(false);
@@ -40,7 +57,11 @@ window.__ModuleLoader__.load({
           const result = response.value?.result;
           if (!result || result.kind !== 'success') throw Error(result?.text || t('unavailable'));
           if (isHistory) setHistory(result.text);
-          else dismiss?.();
+          else {
+            const prefix = '[PLAN_MISSING] ';
+            notice.set(result.text?.startsWith(prefix) ? result.text.slice(prefix.length) : '');
+            dismiss?.();
+          }
         } catch (failure) {
           const message = failure instanceof Error ? failure.message : String(failure);
           if (reportFailure) reportFailure(message);
@@ -61,6 +82,8 @@ window.__ModuleLoader__.load({
           ref: opener, style: inMenu ? menuStyle : base, onClick: act,
           disabled: locked || pending || inputBusy || state.pending !== null,
         }, t(isHistory ? 'selected' : 'auto')),
+        isHistory && guidance ? h('span', { role: 'status', 'data-dsh-router-setup': 'true' }, guidance,
+          h('button', { type: 'button', 'aria-label': t('close'), style: base, onClick: () => notice.set('') }, '×')) : null,
         error ? h('span', { role: 'alert' }, error) : null,
         history === null ? null : h('dialog', {
           ref: dialog, 'aria-label': t('history'),

@@ -50,7 +50,7 @@ async function registerSession(ctx, { getPlan, readHistory }) {
   }
   command('router-auto', 'Use automatic model routing in this session', async (agent, lang, signal) => {
     if (!await selectAuto(ctx.llm, agent, signal)) return { kind: 'error', text: copy[lang].changed };
-    return { kind: 'success', text: getPlan() ? copy[lang].selected : copy[lang].missing };
+    return { kind: 'success', text: getPlan() ? copy[lang].selected : `[PLAN_MISSING] ${copy[lang].missing}` };
   });
   command('router-history', 'Show this session’s recent automatic routing choices', (agent, lang) => ({
     kind: 'success', text: formatHistory(readHistory(agent.session.id), lang),
