@@ -582,13 +582,16 @@ window.__ModuleLoader__.load({
               } }) } }],
             result: { mode: 'src-json' },
           }] });
-          historyCtx.slots.inject(composerSlot, () => historyCtx.slots.register({
-            name: composerSlot, id: 'dsh-router-history', order: 5, locale: ns,
-            inject: sessionId => ({
-              available: historyCtx.sessions.subagentAddress(sessionId) === undefined,
-              run: () => historyCtx.remote.dshRouterHistory.read(sessionId),
-            }),
-          }, History));
+          // The mounted namespace is its own Cordis service.
+          historyCtx.inject([`remote.${service}`], readCtx => {
+            readCtx.slots.inject(composerSlot, () => readCtx.slots.register({
+              name: composerSlot, id: 'dsh-router-history', order: 5, locale: ns,
+              inject: sessionId => ({
+                available: readCtx.sessions.subagentAddress(sessionId) === undefined,
+                run: () => readCtx.remote.dshRouterHistory.read(sessionId),
+              }),
+            }, History));
+          });
         });
         ctx.inject(['configForms', 'remote.settings', 'remote.session'], settingsCtx => {
           settingsCtx.effect(() => settingsCtx.locale.register(settingsNs, settingsLabels), 'dsh-router: settings translations');

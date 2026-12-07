@@ -27,6 +27,7 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
     await until('model list', () => evaluate(`(()=>{if(document.querySelector(${JSON.stringify(auto)}))return true;const drill=document.querySelector('[role=menu] button[role=menuitem]');if(drill)drill.click();return false})()`));
     await click(`document.querySelector(${JSON.stringify(auto)})`, 'Auto in the native model list');
     await until('durable automatic choice', () => rows().slice(before).some(r => r.event === 'choice' && r.provider === 'dsh-router' && r.model === 'auto'));
+    await until('automatic selector settled', () => check(`(${nativeTrigger})?.querySelector('[data-provider-id="dsh-router"][data-model-id="auto"]') && (${nativeTrigger})?.getAttribute('aria-expanded')==='false'`));
   }
   async function send(id, prompt, expected, marker, options = {}) {
     fs.writeFileSync(path.join(scratch, 'scenario'), id);
@@ -34,7 +35,7 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
     const began = performance.now();
     await until('composer', () => evaluate(`(()=>{const e=[...document.querySelectorAll('[contenteditable=true]')].find(x=>x.offsetWidth);if(!e)return false;e.focus();return document.activeElement===e})()`));
     await rpc('Input.insertText', { text: prompt });
-    await until('entered message', () => check(`document.activeElement.innerText.includes(${JSON.stringify(prompt)})`));
+    await until('entered message', () => check(`Array.from(document.querySelectorAll('[contenteditable=true]')).some(e => e.offsetWidth && e.innerText.includes(${JSON.stringify(prompt)}))`));
     await click(`document.querySelector('button[aria-label="发送消息"],button[aria-label="Send message"]')`, 'send');
     if (options.during) {
       await until('first transport call', () => rows().slice(start).some(r => r.event === 'call'));
@@ -58,8 +59,10 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
     const priorCommandReads = commandReads();
     const dialog = `document.querySelector('dialog[open][aria-labelledby]')`;
     await click(`document.querySelector('[data-dsh-router-history]')`, 'routing history');
-    await until('read back current session history', () => check(`${dialog}?.querySelector('[role=list]') ||
+    await until('history dialog finishes loading', () => check(`${dialog}?.querySelector('[role=list], [role=alert]') ||
       /No automatic routing records|还没有自动路由记录/.test(${dialog}?.innerText ?? '')`));
+    const error = await evaluate(`${dialog}?.querySelector('[role=alert]')?.innerText ?? null`);
+    assert.equal(error, null, 'the routing history dialog must render the read result');
     const receipts = await evaluate(`Array.from(${dialog}.querySelectorAll('[role=list] > li')).map(receipt => {
       const summary = receipt.innerText;
       const disclosure = receipt.querySelector('details');
