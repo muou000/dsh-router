@@ -82,9 +82,19 @@ test('known capabilities are required per request, with configured and catalog l
   assert.deepEqual(freezeCandidates(plan, 'regular', req, facts).exclusions.map(e => e.reason), ['tools_unsupported', 'route_unavailable']);
 });
 
-test('a missing fact for a mandatory request requirement leaves a clear exclusion', () => {
+test('tool requests assume support for configured models unless the provider explicitly rules it out', () => {
+  const raw = draft();
+  raw.candidates[0].tools = false; // A candidate may have been left unchecked in an older settings page.
+  const plan = compilePlan(raw);
+  assert.deepEqual(ids(freezeCandidates(plan, 'regular', { tools: true }, catalog())), ['r', 'p']);
+  const ledger = freezeCandidates(plan, 'regular', { tools: true }, catalog({ tools: false }));
+  assert.deepEqual(ids(ledger), ['p']);
+  assert.deepEqual(ledger.exclusions, [{ id: 'r', reason: 'tools_unsupported' }]);
+});
+
+test('a missing fact for other mandatory request requirements leaves a clear exclusion', () => {
   const plan = compilePlan(draft());
-  for (const [req, reason] of [[{ tools: true }, 'tools_unknown'], [{ inputModalities: ['text'] }, 'modalities_unknown'],
+  for (const [req, reason] of [[{ inputModalities: ['text'] }, 'modalities_unknown'],
     [{ contextTokens: 1 }, 'context_unknown'], [{ budgetMicros: 0 }, 'quote_unknown']]) {
     assert.deepEqual(freezeCandidates(plan, 'primary', req, catalog()).exclusions, [{ id: 'p', reason }]);
   }

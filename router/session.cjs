@@ -9,7 +9,10 @@ const copy = {
     changed: 'The model changed while Auto was being selected. Open the menu and try again.',
     empty: 'No automatic routing records for this session yet.',
     usage: 'Optional argument: en or zh.',
-    fields: ['Request', 'Plan', 'Group', 'Reason', 'Candidates', 'Excluded', 'Attempts', 'Actual', 'Result'],
+    noRoute: 'No model attempted', candidateOnly: 'Candidate',
+    fields: ['Planned group', 'Actual group', 'Reasoning effort', 'Reason', 'Candidate order', 'Excluded candidates', 'Attempts', 'Actual candidate', 'Decision', 'Ranking', 'Request ID', 'Plan digest'],
+    outcomes: { success: 'Succeeded', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', timed_out: 'Timed out',
+      missing_plan: 'No plan published', no_eligible_candidates: 'No eligible candidates', exhausted: 'Candidates exhausted' },
   },
   zh: {
     selected: '本会话已选择自动。',
@@ -17,23 +20,34 @@ const copy = {
     changed: '操作期间选择已改变，请重新打开模型菜单后再选。',
     empty: '本会话还没有自动路由记录。',
     usage: '可选参数为 en 或 zh。',
-    fields: ['请求', '计划', '组别', '原因', '候选顺序', '排除', '尝试', '实际候选', '结果'],
+    noRoute: '未尝试模型', candidateOnly: '候选',
+    fields: ['计划组别', '实际组别', '推理强度', '原因', '候选顺序', '已排除候选', '尝试顺序', '实际候选', '决策', '排序', '请求 ID', '方案摘要'],
+    outcomes: { success: '成功', failed: '失败', interrupted: '响应中断', cancelled: '已取消', timed_out: '超时',
+      missing_plan: '未发布方案', no_eligible_candidates: '没有符合条件的候选', exhausted: '候选已用尽' },
   },
 };
 
 function formatHistory(records, lang) {
-  const { fields, empty } = copy[lang];
+  const { empty, noRoute, candidateOnly, outcomes, fields } = copy[lang];
+  const [planned, actualGroup, effort, reason, candidates, excluded, attempts, actualCandidate, decision, ranking, request, plan] = fields;
   if (!records.length) return empty;
-  const list = (items, format = String) => (items || []).map(format).join(' → ') || '—';
-  return records.slice(0, 32).map(row => {
-    // The durable command result contains only selection evidence from the receiving session.
+  const outcome = code => Object.hasOwn(outcomes, code) ? outcomes[code] : code;
+  return records.slice(0, 32).map((row, index) => {
     const route = row.actualRoute;
-    const actual = route ? `${row.actualCandidate ?? '—'} (${route.provider}/${route.model}${route.reasoningEffort ? ` · ${route.reasoningEffort}` : ''})` : row.actualCandidate;
-    const values = [row.requestId, row.planDigest, row.group,
-      list([row.source, ...(row.reasonCodes || [])].filter(Boolean)), list(row.ledger),
-      list(row.exclusions, item => `${item.id} (${item.reason})`),
-      list(row.attempts, item => `${item.id} (${item.code || item.outcome})`), actual, row.status];
-    const fieldsOfRow = fields.map((key, i) => `${key}: ${values[i] ?? '—'}`);
+    const model = route ? `${route.provider}/${route.model}` : row.actualCandidate ? `${candidateOnly}: ${row.actualCandidate}` : noRoute;
+    const lines = [`${index + 1}. ${outcome(row.status)} — ${model}`];
+    const add = (label, text) => { if (text != null && text !== '') lines.push(`   ${label}: ${text}`); };
+    add(planned, row.group);
+    add(actualGroup, row.actualGroup);
+    add(effort, route?.reasoningEffort);
+    add(reason, [row.source, ...(row.reasonCodes || [])].filter(Boolean).join(', '));
+    if (row.attempts?.length) {
+      lines.push(`   ${attempts}:`);
+      row.attempts.forEach((item, i) => lines.push(`     ${i + 1}. ${item.id} — ${outcome(item.outcome)}${item.code ? ` (${item.code})` : ''}`));
+    }
+    add(candidates, row.ledger?.join(' → '));
+    add(excluded, row.exclusions?.map(item => `${item.id} (${item.reason})`).join(', '));
+    add(actualCandidate, row.actualCandidate);
     const d = row.decision;
     if (d) {
       const evidence = [d.method, d.category,
@@ -43,19 +57,22 @@ function formatHistory(records, lang) {
         d.applicability == null ? null : `applicability=${d.applicability}`,
         d.protection ? (lang === 'en' ? 'historical protection' : '历史低分保护') : null,
       ].filter(value => value != null);
-      fieldsOfRow.push(`${lang === 'en' ? 'Decision' : '决策'}: ${evidence.join(' / ')}`);
+      add(decision, evidence.join(', '));
     }
     if (row.ranking) {
       const positions = (row.ranking.positions || []).map(p => {
         const facts = [...(p.reasonCodes || [])];
         if (p.quality != null) facts.push(`quality=${p.quality}`);
         if (p.costMicros != null) facts.push(`quoteMicros=${p.costMicros}`);
-        return `${p.id}[${p.group}](${facts.join(', ')})`;
+        return `${p.id}[${p.group}]${facts.length ? ` (${facts.join(', ')})` : ''}`;
       });
-      fieldsOfRow.push(`${lang === 'en' ? 'Ranking' : '排序'}: ${[row.ranking.strategy, ...positions].join(' → ')}`);
+      add(ranking, row.ranking.strategy);
+      for (const position of positions) lines.push(`     ${position}`);
     }
-    return fieldsOfRow.join(' · ');
-  }).join('\n');
+    add(request, row.requestId);
+    add(plan, row.planDigest);
+    return lines.join('\n');
+  }).join('\n\n');
 }
 
 async function registerSession(ctx, { getPlan, readHistory }) {

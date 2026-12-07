@@ -54,18 +54,31 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
   // The profiles are created for this run and contain no prior welcome or session state.
   await click(`Array.from(document.querySelectorAll('button')).find(e=>['Continue','继续'].includes(e.innerText.trim()))`, 'first use');
   async function history() {
+    const commandReads = () => rows().filter(row => row.event === 'history-command').length;
+    const priorCommandReads = commandReads();
+    const dialog = `document.querySelector('dialog[open][aria-labelledby]')`;
     await click(`document.querySelector('[data-dsh-router-history]')`, 'routing history');
-    await until('read back current session history', () => check(`document.querySelector('dialog[open] pre')?.innerText`));
-    const report = await evaluate(`document.querySelector('dialog[open] pre').innerText`);
+    await until('read back current session history', () => check(`${dialog}?.querySelector('[role=list]') ||
+      /No automatic routing records|还没有自动路由记录/.test(${dialog}?.innerText ?? '')`));
+    const receipts = await evaluate(`Array.from(${dialog}.querySelectorAll('[role=list] > li')).map(receipt => {
+      const summary = receipt.innerText;
+      const disclosure = receipt.querySelector('details');
+      if (disclosure.open) throw Error('Routing details must start collapsed');
+      disclosure.querySelector('summary').click();
+      const attempts = disclosure.querySelector('ol');
+      return { summary, details: disclosure.innerText, attempts: attempts ? Array.from(attempts.children, item => item.innerText) : [] };
+    })`);
+    assert.equal(commandReads(), priorCommandReads, 'opening history does not execute a slash command');
     await rpc('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
     await rpc('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-    await until('history dialog dismissed',()=>check(`!document.querySelector('dialog[open]')`));
+    await until('history dialog dismissed',()=>check(`!${dialog}`));
     await until('focus returns to routing history button',()=>check(`document.activeElement?.matches('[data-dsh-router-history]')`));
-    return report;
+    return receipts;
   }
   const simplePrompt='今天星期几？', complexPrompt='修改 a.rs 和 b.rs';
   await manual('regular');
   if(suite==='main') {
+    assert.deepEqual(await history(), [], 'a manual session can open the empty history');
     await send('regular-simple',simplePrompt,['regular'],'ACCEPT_regular_regular-simple',{reason:'completed'});
     await send('regular-complex',complexPrompt,['regular'],'ACCEPT_regular_regular-complex',{reason:'completed'});
   }
@@ -92,10 +105,21 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
   assert.deepEqual(first.calls[0].deploymentDefault, { provider:'acceptance-models',model:'regular' });
   await rpc('Page.reload');
   await until('automatic restored in refreshed browser', () => check(`${nativeTrigger}?.querySelector('[data-provider-id="dsh-router"][data-model-id="auto"]')`));
-  const restored = (await history()).split('\n')[0];
-  assert.match(restored, /(?:Group|组别): regular/);assert.match(restored, /(?:Candidates|候选顺序): r → p/);assert.match(restored, /(?:Actual|实际候选): r/);assert.match(restored, /success/);
+  const [restored] = await history();
+  assert.match(restored.summary, /regular[\s\S]*acceptance-models/);
+  assert.match(restored.summary, /Succeeded|成功/);
+  assert.doesNotMatch(restored.summary, /Request ID|请求 ID|Plan digest|方案摘要/);
+  assert.match(restored.details, /Request ID|请求 ID/);
+  assert.match(restored.details, /Planned candidate order|计划候选顺序/);
   await send('complex','修改 a.rs 和 b.rs', ['primary'], 'ACCEPT_primary_complex', {reason:'completed'});
   await send('early','你好，早上好', ['regular','primary'], 'ACCEPT_primary_early', {reason:'completed'});
+  const [relayed] = await history();
+  assert.match(relayed.summary, /primary[\s\S]*acceptance-models/);
+  assert.match(relayed.summary, /Fallback used|已使用回退/);
+  assert.doesNotMatch(relayed.summary, /RATE_LIMIT/);
+  assert.equal(relayed.attempts.length, 2);
+  assert.match(relayed.attempts[0], /^r .*RATE_LIMIT/);
+  assert.match(relayed.attempts[1], /^p .*(?:Succeeded|成功)/);
   await send('exhausted','你好呀', ['regular','primary'], 'CANDIDATES_EXHAUSTED', {reason:'error'});
   await send('late','你好，下午好', ['regular'], 'ACCEPT_PARTIAL', {reason:'error'});
   const tool = await send('tool','修改 a.rs 和 b.rs，先查看工作目录', ['primary','primary'], 'ACCEPT_primary_tool', {reason:'completed'});

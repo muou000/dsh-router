@@ -8,7 +8,7 @@ const end = { type: 'finish', reason: { kind: 'stop' } };
 const text = { type: 'text-delta', index: 0, text: 'fixture text' };
 const frame = code => ({ type: 'finish', reason: { kind: 'error', failure: { message: 'sensitive provider payload', code } } });
 const fakeHost = { LlmAdapter: class {}, resolveRetryPolicy: p => p };
-const candidate = (id, more) => ({ id, provider: 'models', model: id, tools: true, inputModalities: ['text'], contextWindow: 100000, ...more });
+const candidate = (id, more) => ({ id, provider: 'models', model: id, inputModalities: ['text'], contextWindow: 100000, ...more });
 const planOf = (overrides = {}) => compilePlan({ mode: 'smart_saving', candidates: [candidate('r'), candidate('p')], regular: ['r'], primary: ['p'], ...overrides });
 
 function setup({ run, snapshot = planOf(), metadata = {}, members = ['r','p'], record, deadlineMs, listModels, imageRequestPricing } = {}) {
@@ -87,7 +87,9 @@ test('same-turn tool continuation inherits the group and rechecks tools, image a
   r.fire('assistant/message',{turn:1,step:1,message:{id:'a1',role:'assistant',source:{kind:'model',provider:'dsh-router',model:'auto'},content:[{type:'tool-call',name:'read',id:'call1'}]}});
   r.fire('tool/result',{turn:1,step:1,message:{id:'t1',role:'tool',source:{kind:'tool',callId:'call1'},toolCallId:'call1',content:[]}});
   r.fire('step/end',{turn:1,step:1});r.fire('step/start',{turn:1,step:2});
-  await r.send({...opts,tools:[{name:'read'}],messages:[...opts.messages,{role:'tool',content:[{type:'image',attachment:{id:'x'}}]}]});
+  const tools = [{name:'read'}];
+  await r.send({...opts,tools,messages:[...opts.messages,{role:'tool',content:[{type:'image',attachment:{id:'x'}}]}]});
+  assert.deepEqual(r.calls[1].tools, tools);
   assert.equal(r.records[1].group,'regular');assert.deepEqual(r.records[1].ledger,['p']);assert.equal(r.records[1].step,2);
   assert.ok(r.records[1].source.includes('inherit'));assert.deepEqual(r.calls.map(c=>c.model),['r','p']);
 });

@@ -38,6 +38,7 @@ function candidateOf(config) {
   for (const key of ['id', 'provider', 'model']) candidate[key] = name(config[key], `candidate.${key}`);
   if (candidate.provider === 'dsh-router') throw new TypeError('automatic route cannot target dsh-router');
   if (config.reasoningEffort !== undefined) candidate.reasoningEffort = name(config.reasoningEffort, 'reasoningEffort');
+  // Keep the legacy field in old snapshots so their persisted plan digests remain valid.
   if (config.tools !== undefined) {
     if (typeof config.tools !== 'boolean') throw new TypeError('candidate.tools must be boolean');
     candidate.tools = config.tools;
@@ -138,10 +139,7 @@ function knownCount(value) {
 
 function exclusion(candidate, facts, req, budget, cost) {
   if (!facts || facts.available !== true) return 'route_unavailable';
-  if (req.tools) {
-    if (facts.tools === false || candidate.tools === false) return 'tools_unsupported';
-    if (facts.tools !== true && candidate.tools !== true) return 'tools_unknown';
-  }
+  if (req.tools && facts.tools === false) return 'tools_unsupported';
   if (req.inputModalities?.length) {
     const declared = [candidate.inputModalities, facts.inputModalities].filter(Array.isArray);
     if (!declared.length) return 'modalities_unknown';

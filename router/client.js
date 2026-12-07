@@ -5,60 +5,183 @@ window.__ModuleLoader__.load({
     const React = require('react');
     const h = React.createElement;
     const ns = 'dsh-router';
+    const historyCopy = {
+      empty: ['No automatic routing records for this session yet.', '本会话还没有自动路由记录。'],
+      loading: ['Loading history…', '正在加载记录…'], retry: ['Retry', '重试'],
+      turn: ['Turn reference', '轮次编号'], step: ['Step reference', '步骤编号'],
+      details: ['Routing details', '路由详情'], noModel: ['No model attempted', '未尝试模型'],
+      legacyModel: ['Model details unavailable', '未记录模型详情'],
+      provider: ['Provider', '供应商'], effort: ['Reasoning effort', '推理强度'],
+      plannedGroup: ['Planned group', '计划组别'], actualGroup: ['Actual group', '实际组别'],
+      group_regular: ['Regular', '常规组'], group_primary: ['Primary', '主力组'], group_free: ['Free', '免费组'],
+      outcome_success: ['Succeeded', '成功'], outcome_failed: ['Failed', '失败'],
+      outcome_interrupted: ['Response interrupted', '响应中断'], outcome_cancelled: ['Cancelled', '已取消'],
+      outcome_timed_out: ['Timed out', '超时'], outcome_missing_plan: ['No plan published', '未发布方案'],
+      outcome_no_eligible_candidates: ['No eligible candidates', '没有符合条件的候选'],
+      outcome_exhausted: ['Candidates exhausted', '候选已用尽'],
+      fallback: ['Fallback used', '已使用回退'],
+      source: ['Decision source', '决策来源'], reasons: ['Routing reasons', '路由原因'],
+      source_heuristic: ['Built-in rules', '内置规则'], source_model: ['Decision model', '判断模型'],
+      source_extension: ['Decision service', '决策服务'], source_fallback: ['Decision fallback', '决策回退'],
+      source_inherited: ['Previous choice in this turn', '沿用本轮选择'], source_fixed: ['Fixed plan order', '方案固定顺序'],
+      reason_simple_task: ['Task classified as simple', '判断为简单任务'], reason_complex_task: ['Task classified as complex', '判断为复杂任务'],
+      reason_same_turn: ['Continuation in the same turn', '继续本轮任务'], reason_low_competence: ['Historical low-score protection', '历史低分保护'],
+      reason_multi_file_scope: ['Multiple files or modules', '涉及多个文件或模块'], reason_deep_reasoning: ['Deep reasoning needed', '需要深入推理'],
+      reason_implementation_action: ['Implementation requested', '请求执行实现任务'], reason_fixed_order: ['Plan order', '按方案顺序'],
+      reason_decision_unavailable: ['Decision service unavailable', '决策服务不可用'], reason_free_first: ['Prefer free candidates', '优先免费候选'],
+      attempts: ['Attempts in order', '实际尝试顺序'], noAttempts: ['No attempts', '没有发起尝试'],
+      candidates: ['Planned candidate order', '计划候选顺序'], excluded: ['Excluded candidates', '已排除候选'],
+      candidate: ['Actual candidate ID', '实际候选 ID'], request: ['Request ID', '请求 ID'],
+      plan: ['Plan digest', '方案摘要'], decision: ['Decision evidence', '决策依据'],
+      method: ['Method', '方式'], category: ['Category', '类别'],
+      simpleProbability: ['Simple-task probability', '简单任务概率'], threshold: ['Threshold', '阈值'],
+      competenceScore: ['Competence', '胜任度'], applicability: ['Applicability', '适用度'],
+      protection: ['Historical protection applied', '已启用历史低分保护'],
+      ranking: ['Ranking', '排序'], preferred: ['Preferred candidate ID', '优先候选 ID'],
+      quality: ['Quality', '质量评分'], cost: ['Quote (microunits)', '报价（微单位）'],
+    };
     const labels = {
-      en: { history: 'Routing history', unavailable: 'The routing command is unavailable.', close: 'Close',
+      en: { history: 'Routing history', unavailable: 'Routing history could not be loaded.', close: 'Close',
         setup: 'Configure and publish a plan in Settings → Automatic model selection, or choose a specific model.' },
-      zh: { history: '路由记录', unavailable: '本会话无法执行路由命令。', close: '关闭',
+      zh: { history: '路由记录', unavailable: '无法加载路由记录。', close: '关闭',
         setup: '请在「设置 → 自动模型选择」中配置候选并发布方案，或切换到具体模型。' },
     };
+    for (const [key, pair] of Object.entries(historyCopy)) {
+      labels.en[key] = pair[0];
+      labels.zh[key] = pair[1];
+    }
     const base = { font: 'inherit', color: 'inherit', cursor: 'pointer', border: 0, background: 'transparent' };
     const isAuto = selection => selection?.provider === 'dsh-router' && selection.model === 'auto';
 
-    function History({ store, run, t, useAccess, available }) {
-      const state = useSnapshot(store);
-      const allowed = useAccess('commands/execute');
-      const [pending, setPending] = React.useState(false);
-      const [error, setError] = React.useState('');
-      const [history, setHistory] = React.useState(null);
+    const historyListStyle = { display: 'grid', gap: 10, padding: 0, margin: 0, listStyle: 'none' };
+    const historySoft = { color: 'var(--dsw-alias-label-secondary)', fontSize: '0.875rem' };
+    const historyRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '4px 12px' };
+    function historyCode(t, prefix, code) {
+      const key = `${prefix}_${code}`;
+      return Object.hasOwn(historyCopy, key) ? t(key) : code;
+    }
+    function historyEvidence(t, prefix, code) {
+      if (code == null) return null;
+      const label = historyCode(t, prefix, code);
+      return label === code ? h('code', null, code)
+        : h(React.Fragment, null, label, ' ', h('code', { style: historySoft }, `(${code})`));
+    }
+    function HistoryFacts({ facts }) {
+      return h('dl', { style: { display: 'grid', gridTemplateColumns: 'fit-content(44%) minmax(0, 1fr)', gap: '4px 12px', margin: '8px 0 0' } },
+        facts.filter(([, value]) => value != null && value !== '').map(([label, value]) => h(React.Fragment, { key: label },
+          h('dt', { style: historySoft }, label), h('dd', { style: { margin: 0 } }, value))));
+    }
+    function HistoryItems({ label, items, empty, ordered = false, render }) {
+      if (!items?.length && !empty) return null;
+      return h('div', { style: { marginBlockStart: 10 } },
+        h('strong', null, label),
+        items?.length ? h(ordered ? 'ol' : 'ul', { style: { margin: '2px 0 0', paddingInlineStart: 24 } },
+          items.map((item, index) => h('li', { key: index }, render(item))))
+          : h('div', { style: historySoft }, empty));
+    }
+    function HistoryDetails({ row, t }) {
+      const decision = row.decision;
+      const ranking = row.ranking;
+      return h('details', { style: { marginBlockStart: 8 } },
+        h('summary', { style: { cursor: 'pointer' } }, t('details')),
+        h(HistoryItems, { label: t('attempts'), items: row.attempts, empty: t('noAttempts'), ordered: true,
+          render: item => h(React.Fragment, null, h('code', null, item.id), ' — ', historyCode(t, 'outcome', item.outcome),
+            item.code ? h('code', { style: historySoft }, ` (${item.code})`) : null) }),
+        h(HistoryFacts, { facts: [[t('source'), historyEvidence(t, 'source', row.source)],
+          [t('reasons'), row.reasonCodes?.length ? row.reasonCodes.map((reason, i) => h(React.Fragment, { key: i },
+            i ? ', ' : null, historyEvidence(t, 'reason', reason))) : null],
+          [t('candidate'), row.actualCandidate && h('code', null, row.actualCandidate)]] }),
+        h(HistoryItems, { label: t('candidates'), items: row.ledger, ordered: true, render: id => h('code', null, id) }),
+        h(HistoryItems, { label: t('excluded'), items: row.exclusions,
+          render: item => h(React.Fragment, null, h('code', null, item.id), ' — ', item.reason) }),
+        decision ? h('div', { style: { marginBlockStart: 10 } },
+          h('strong', null, t('decision')),
+          h(HistoryFacts, { facts: [[t('method'), decision.method], [t('category'), decision.category],
+            ...['simpleProbability', 'threshold', 'competenceScore', 'applicability'].map(key => [t(key), decision[key]])] }),
+          decision.protection ? h('div', null, t('protection')) : null) : null,
+        ranking ? h('div', { style: { marginBlockStart: 10 } },
+          h('strong', null, `${t('ranking')}: `), ranking.strategy,
+          ranking.preferredCandidateId ? h(HistoryFacts, { facts: [[t('preferred'), ranking.preferredCandidateId]] }) : null,
+          h(HistoryItems, { items: ranking.positions, ordered: true, render: position => {
+            const facts = [position.reasonCodes?.join(', '), position.quality == null ? null : `${t('quality')}: ${position.quality}`,
+              position.costMicros == null ? null : `${t('cost')}: ${position.costMicros}`].filter(Boolean);
+            return h(React.Fragment, null, h('code', null, position.id), ` (${position.group})`,
+              facts.length ? h('div', { style: historySoft }, facts.join(', ')) : null);
+          } })) : null,
+        h(HistoryFacts, { facts: [[t('request'), h('code', null, row.requestId)],
+          [t('plan'), row.planDigest && h('code', null, row.planDigest)]] }));
+    }
+    function HistoryReceipt({ row, t }) {
+      const route = row.actualRoute;
+      const differentGroup = Boolean(row.actualGroup && row.actualGroup !== row.group);
+      const summary = [[t('plannedGroup'), historyCode(t, 'group', row.group)],
+        [t('actualGroup'), differentGroup ? historyCode(t, 'group', row.actualGroup) : null],
+        [t('turn'), row.turn], [t('step'), row.step]];
+      return h('li', { style: { padding: 12, border: '1px solid var(--dsw-alias-settings-card-stroke)',
+        borderRadius: 'var(--dsw-radius-md, 8px)', background: 'var(--dsw-alias-settings-card-fill)', overflowWrap: 'anywhere' } },
+        h('div', { style: historyRow },
+          h('h3', { style: { margin: 0, fontSize: '1rem' } }, route?.model ?? t(row.actualCandidate ? 'legacyModel' : 'noModel')),
+          h('strong', null, historyCode(t, 'outcome', row.status))),
+        route ? h('div', { style: historySoft }, `${t('provider')}: ${route.provider}`,
+          route.reasoningEffort ? ` · ${t('effort')}: ${route.reasoningEffort}` : null) : null,
+        h(HistoryFacts, { facts: summary }),
+        differentGroup || row.attempts?.length > 1 ? h('div', { style: historySoft }, t('fallback')) : null,
+        h(HistoryDetails, { row, t }));
+    }
+
+    function History({ run, t, useAccess, available }) {
+      const allowed = useAccess('dshRouterHistory/read');
+      const [view, setView] = React.useState(null);
+      const request = React.useRef(null);
       const dialog = React.useRef(null);
       const opener = React.useRef(null);
-      const usedAuto = React.useRef(false);
-      React.useEffect(() => { if (isAuto(state.current)) usedAuto.current = true; }, [state.current]);
-      React.useEffect(() => { if (history !== null) dialog.current?.showModal(); }, [history]);
-      if (!available || !allowed || (!usedAuto.current && !isAuto(state.current))) return null;
+      const titleId = React.useId();
+      const shown = available && allowed && view !== null;
+      React.useLayoutEffect(() => {
+        if (shown && !dialog.current?.open) dialog.current?.showModal();
+        if (!available || !allowed) {
+          request.current = null;
+          setView(null);
+        }
+      }, [shown, available, allowed]);
+      if (!available || !allowed) return null;
       async function open() {
-        if (pending) return;
-        setPending(true);
-        setError('');
+        const reading = {};
+        request.current = reading;
+        setView({ status: 'loading' });
         try {
           const response = await run();
-          if (!response.ok) throw Error(response.error.message);
-          const result = response.value?.result;
-          if (!result || result.kind !== 'success') throw Error(result?.text || t('unavailable'));
-          setHistory(result.text);
-        } catch (failure) {
-          setError(failure instanceof Error ? failure.message : String(failure));
-        } finally {
-          setPending(false);
+          if (request.current !== reading) return;
+          setView(response.ok && Array.isArray(response.value)
+            ? { status: 'ready', records: response.value } : { status: 'error' });
+        } catch {
+          if (request.current === reading) setView({ status: 'error' });
         }
       }
       return h(React.Fragment, null,
         h('button', {
           type: 'button', 'aria-haspopup': 'dialog', 'data-dsh-router-history': 'true',
-          ref: opener, style: base, onClick: open, disabled: pending,
+          ref: opener, style: base, onClick: open,
         }, t('history')),
-        error ? h('span', { role: 'alert' }, error) : null,
-        history === null ? null : h('dialog', {
-          ref: dialog, 'aria-label': t('history'),
-          onClose: () => { setHistory(null); opener.current?.focus(); },
+        !shown ? null : h('dialog', {
+          ref: dialog, 'aria-labelledby': titleId,
+          onClose: () => { request.current = null; setView(null); opener.current?.focus(); },
           style: {
-            maxWidth: 'min(52rem, 85vw)', maxHeight: '65vh', overflow: 'auto', font: 'inherit',
-            color: 'var(--dsw-alias-label-primary, CanvasText)', background: 'var(--dsw-alias-bg-module-platform, Canvas)',
+            boxSizing: 'border-box', width: 'min(42rem, calc(100vw - 32px))', maxHeight: '75vh', overflow: 'auto', font: 'inherit',
+            padding: 16, color: 'var(--dsw-alias-label-primary, CanvasText)', background: 'var(--dsw-alias-bg-module-platform, Canvas)',
             border: '1px solid var(--dsw-alias-border-l1, CanvasText)', borderRadius: 'var(--dsw-radius-md, 8px)',
             boxShadow: 'var(--dsw-elevation-prominent)',
           },
-        }, h('h3', null, t('history')), h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', font: 'inherit' } }, history),
-        h('button', { type: 'button', onClick: () => dialog.current.close() }, t('close'))));
+        }, h('header', { style: { ...historyRow, alignItems: 'center', marginBlockEnd: 12 } },
+          h('h2', { id: titleId, style: { margin: 0, fontSize: '1.125rem' } }, t('history')),
+          h('button', { type: 'button', style: buttonStyle, onClick: () => dialog.current.close() }, t('close'))),
+          view.status === 'loading' ? h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('loading'))
+            : view.status === 'error' ? h('div', null,
+              h('p', { role: 'alert' }, t('unavailable')),
+              h('button', { type: 'button', style: buttonStyle, onClick: open }, t('retry')))
+              : view.records.length ? h('ul', { role: 'list', style: historyListStyle },
+                view.records.map(row => h(HistoryReceipt, { key: row.requestId, row, t })))
+                : h('p', { style: { ...historySoft, margin: 0 } }, t('empty'))));
     }
 
     function SetupHint({ store, mirror, t }) {
@@ -88,12 +211,9 @@ window.__ModuleLoader__.load({
       regular: ['Regular models', '常规模型'],
       primary: ['Primary models', '主力模型'],
       groupHint: ['Add at least one model to each group. Models are tried in the displayed order by default.', '每组至少添加一个模型。默认按列表顺序尝试。'],
-      tools: ['Supports tool calls', '支持工具调用'],
-      toolsHint: ['Confirm tool support for each model that can run requests with tools.', '请为能够处理工具调用的模型勾选「支持工具调用」。'],
       catalogLoading: ['Loading provider models…', '正在加载供应商模型…'],
       catalogUnavailable: ['Provider models could not be loaded.', '无法加载供应商模型。'],
       catalogPartial: ['Could not load models from', '以下供应商的模型加载失败'],
-      noToolModels: ['No model in this group has manually confirmed tool support. Tool requests require support from the provider or a manual confirmation.', '此组没有手动确认工具支持的模型。需要工具的请求只会使用供应商声明支持或已手动确认的模型。'],
       retainedRules: ['This plan retains its published ranking or budget rules. Those rules may reorder or exclude models without a known rating or cost.', '此方案保留已配置的排序或预算规则。规则可能调整模型顺序，或排除评分、费用未知的模型。'],
       catalogEmpty: ['No models are available. Configure a provider in model settings, then refresh the list.', '没有可选模型。请先在模型设置中配置供应商，再刷新列表。'],
       refresh: ['Refresh model list', '刷新模型列表'],
@@ -232,8 +352,6 @@ window.__ModuleLoader__.load({
       }
       return h('fieldset', { ref: groupRef, tabIndex: -1, style: { ...card, ...stack, margin: 0, minInlineSize: 0 } },
         h('legend', null, label),
-        ids.length && !ids.some(id => lookup.get(id)?.tools === true)
-          ? h('p', { style: alertStyle }, t('noToolModels')) : null,
         ids.length ? h('ol', { style: { ...stack, paddingInlineStart: 22, margin: 0 } }, ids.map((id, index) => {
           const candidate = lookup.get(id);
           const name = routeLabel(candidate, catalog, t);
@@ -241,11 +359,6 @@ window.__ModuleLoader__.load({
           occurrences.set(id, occurrence + 1);
           return h('li', { key: JSON.stringify([id, occurrence]) }, h('div', { style: rowStyle },
             h('span', { style: { flex: '1 1 12rem', overflowWrap: 'anywhere' } }, name),
-            h('label', null, h('input', { type: 'checkbox', checked: candidate.tools === true,
-              'aria-label': `${t('tools')} · ${name}`,
-              onChange: event => change({ ...plan, candidates: plan.candidates.map(item => item.id === id
-                ? { ...item, tools: event.target.checked } : item) }),
-            }), t('tools')),
             h(Button, { disabled: index === 0, onClick: () => reorder(index, index - 1), 'aria-label': `${t('up')} ${name}` }, t('up')),
             h(Button, { disabled: index === ids.length - 1, onClick: () => reorder(index, index + 1), 'aria-label': `${t('down')} ${name}` }, t('down')),
             h(Button, { 'data-remove-model': '', 'aria-label': `${t('remove')} ${name}`, onClick: () => {
@@ -270,7 +383,6 @@ window.__ModuleLoader__.load({
         (plan.ranking.strategy !== 'manual' || plan.ranking.cacheAffinity));
       return h(React.Fragment, null,
         h('p', { style: hintStyle }, t('groupHint')),
-        h('p', { style: hintStyle }, t('toolsHint')),
         retainedRules ? h('p', { style: alertStyle }, t('retainedRules')) : null,
         ...['regular', 'primary'].map(field => h(Group, {
           key: field, t, field, plan, change, groups: catalog.groups, catalog: routes, canSelect: catalog.status === 'ready',
@@ -327,7 +439,7 @@ window.__ModuleLoader__.load({
       for (const field of ['regular', 'primary']) {
         if (!plan[field].length) throw Error(`${t(field)} · ${t('groupHint')}`);
       }
-      return { ...plan, candidates: activeCandidates(plan) };
+      return { ...plan, candidates: activeCandidates(plan).map(({ tools, ...candidate }) => candidate) };
     }
     function RouterSettings({ t, mirror, mutate, describe, loadCatalog }) {
       const snapshot = useSnapshot(mirror);
@@ -451,22 +563,33 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'modelDirectories', 'sessions', 'remote', 'remote.commands'],
+      inject: ['slots', 'locale', 'modelDirectories', 'sessions', 'remote'],
       apply(ctx) {
         ctx.effect(() => ctx.locale.register(ns, labels), 'dsh-router: menu translations');
         const composerSlot = 'conversation.input.left';
         const sessionState = sessionId => ctx.modelDirectories.directoryFor(sessionId).store;
-        ctx.slots.inject(composerSlot, () => ctx.slots.register({
-          name: composerSlot, id: 'dsh-router-history', order: 5, locale: ns,
-          inject(sessionId) {
-            return {
-              store: sessionState(sessionId),
-              available: ctx.sessions.subagentAddress(sessionId) === undefined,
-              run: () => ctx.remote.commands.execute(sessionId,
-                `/router-history ${ctx.locale.getLocale() === 'zh' ? 'zh' : 'en'}`, []),
-            };
-          },
-        }, History));
+        ctx.inject(['remote'], async historyCtx => {
+          const service = 'dshRouterHistory';
+          const owner = '@muou000/dsh-router';
+          // The Host validates the wire identity and uses the same session-owned
+          // Agent lookup that Commands uses.
+          await historyCtx.remote.$mount({ package: owner, descriptors: [{
+            id: `${owner}#${service}/read`, service, namespace: service, method: 'read', invocation: { kind: 'direct' },
+            parameters: [{ name: 'agent', wire: 'agentId', source: 'lookup', lookup: 'agent',
+              codec: { mode: 'strict', typeSymbol: '@deepseek-ai/dsh-session/types#SessionId', create: () => ({ parse(value) {
+                if (typeof value !== 'string' || !value.length) throw Error('Expected a session ID');
+                return value;
+              } }) } }],
+            result: { mode: 'src-json' },
+          }] });
+          historyCtx.slots.inject(composerSlot, () => historyCtx.slots.register({
+            name: composerSlot, id: 'dsh-router-history', order: 5, locale: ns,
+            inject: sessionId => ({
+              available: historyCtx.sessions.subagentAddress(sessionId) === undefined,
+              run: () => historyCtx.remote.dshRouterHistory.read(sessionId),
+            }),
+          }, History));
+        });
         ctx.inject(['configForms', 'remote.settings', 'remote.session'], settingsCtx => {
           settingsCtx.effect(() => settingsCtx.locale.register(settingsNs, settingsLabels), 'dsh-router: settings translations');
           const t = settingsCtx.locale.bind(settingsNs);

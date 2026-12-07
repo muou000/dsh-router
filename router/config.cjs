@@ -5,7 +5,8 @@ const z = hostRequire()('@deepseek-ai/schemastery');
 const integer = () => z.number().min(0).step(1);
 const candidate = z.object({
   id: z.string().required(), provider: z.string().required(), model: z.string().required(),
-  reasoningEffort: z.string(), tools: z.boolean(), inputModalities: z.union([z.array(z.string())]),
+  reasoningEffort: z.string(), inputModalities: z.union([z.array(z.string())]),
+  tools: z.boolean(), // Legacy input only, kept for existing plan digests.
   contextWindow: integer(), quoteMicros: integer(),
   inputPriceMicrosPerMillion: integer(), outputPriceMicrosPerMillion: integer(),
   quality: z.number().min(0).max(100), free: z.boolean(),

@@ -101,17 +101,19 @@ async function scenarios({ suite, send, history }) {
   }
   // The UI reads the production session sidecar. Check newest-first rows in
   // execution order so an earlier success cannot satisfy the wrong turn.
-  const receipts = (await history()).split('\n').reverse();
+  const receipts = (await history()).reverse();
   const evidence = {
-    'three-questions': [ ['quality_first','P(simple)=0.9','r[regular]'], ['low_competence','competence=0.2','applicability=0.95'], ['simple_task','applicability=0.1'], ['single_group','review'], ['complex_task','P(simple)=0.75'] ],
-    'http-extension': [ ['extension','RATE_LIMIT'], ['cache_affinity','extension'], ['extension','review'], ['fallback','decision_unavailable','review'] ],
-    'free-first': [ ['free_first','r[free]'], ['free_first','RATE_LIMIT','p[primary]'] ],
-    'guarded-price': [ ['cheapest_with_rating_guard','quality=85','quoteMicros=1'] ],
-    'quality-floor': [ ['cheapest_with_rating_guard','quality=90','r ('] ],
+    'three-questions': [ [/quality_first/, /(?:Simple-task probability|简单任务概率)\s+0\.9/, /r \(regular\)/],
+      [/low_competence/, /(?:Competence|胜任度)\s+0\.2/, /(?:Applicability|适用度)\s+0\.95/],
+      [/simple_task/, /(?:Applicability|适用度)\s+0\.1/], [/single_group/, /review/], [/complex_task/, /(?:Simple-task probability|简单任务概率)\s+0\.75/] ],
+    'http-extension': [ [/extension/, /RATE_LIMIT/], [/cache_affinity/, /extension/], [/extension/, /review/], [/fallback/, /decision_unavailable/, /review/] ],
+    'free-first': [ [/free_first/, /r \(free\)/], [/free_first/, /RATE_LIMIT/, /p \(primary\)/] ],
+    'guarded-price': [ [/cheapest_with_rating_guard/, /(?:Quality|质量评分): 85/, /(?:Quote \(microunits\)|报价（微单位）): 1/] ],
+    'quality-floor': [ [/cheapest_with_rating_guard/, /(?:Quality|质量评分): 90/, /(?:Excluded candidates|已排除候选)\s+r —/] ],
   }[suite];
-  assert.equal(receipts.length,evidence.length,`${suite}: receipt count`);
+  assert.equal(receipts.length, evidence.length, `${suite}: receipt count`);
   evidence.forEach((parts, index) => {
-    for (const part of parts) assert.ok(receipts[index].includes(part),`${suite} receipt ${index + 1}: expected ${part}: ${receipts[index]}`);
+    for (const part of parts) assert.match(receipts[index].details, part, `${suite} receipt ${index + 1}`);
   });
 }
 

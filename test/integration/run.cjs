@@ -64,7 +64,9 @@ const advanced = require('./advanced.cjs');
 function config(suite, endpoint) {
   if (advanced.suites.includes(suite)) return advanced.config(suite, endpoint);
   if (suite==='missing') return {};
-  return {plan:{mode:'smart_saving', candidates:[['r','regular'],['p','primary']].map(([id,model])=>({id,model,provider:'acceptance-models',tools:suite!=='empty',inputModalities:['text'],contextWindow:100000})),regular:['r'],primary:['p']}};
+  return {plan:{mode:'smart_saving', candidates:[['r','regular'],['p','primary']].map(([id,model])=>({
+    id, model, provider:'acceptance-models', inputModalities:[suite === 'empty' ? 'image' : 'text'], contextWindow:100000,
+  })),regular:['r'],primary:['p']}};
 }
 function prepare(root, env, suite, endpoint) {
   // The shipped launcher materializes its own version-matched default web profile.

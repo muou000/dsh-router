@@ -58,6 +58,26 @@ function recordSchema(z) {
   });
 }
 
+// The dialog is a read. Commands would append a command/run and command/done
+// pair on every open. This uses the same Session-scoped Agent lookup instead.
+async function registerHistoryRemote(ctx, readHistory, schema, z) {
+  const { TypertRemoteService } = await loadHost('@deepseek-ai/dsh-typert-protocol');
+  const owner = '@muou000/dsh-router';
+  const service = 'dshRouterHistory';
+  class HistoryRemote extends TypertRemoteService {
+    constructor(scope) { super(scope, service); }
+    read(agent) { return readHistory(agent.session.id); }
+  }
+  const invocations = [{
+    id: `${owner}#${service}/read`, service, namespace: service, method: 'read', invocation: { kind: 'direct' },
+    parameters: [{ name: 'agent', wire: 'agentId', source: 'lookup', lookup: 'agent',
+      codec: { mode: 'strict', typeSymbol: '@deepseek-ai/dsh-session/types#SessionId', create: () => z.string().min(1) } }],
+    result: { mode: 'strict', typeSymbol: `${owner}#SelectionRecords`, create: () => z.array(schema).max(LIMIT) },
+  }];
+  ctx.typert.register({ package: owner, face: 'host', schemas: [], model: { services: [], events: [], objects: [] }, invocations });
+  ctx.plugin(HistoryRemote);
+}
+
 async function openHistory(ctx) {
   const { defineDomain, domainTable } = await loadHost('@deepseek-ai/dsh-storage-domain');
   const z = hostRequire()('zod').z;
@@ -67,6 +87,7 @@ async function openHistory(ctx) {
     tables: { sessions: domainTable(z.object({ records: z.array(schema).max(LIMIT) })) },
   }));
   const history = historyTable(domain.table('sessions'), schema);
+  ctx.inject(['typert'], scope => registerHistoryRemote(scope, history.readHistory, schema, z));
   ctx.effect(() => async () => { await history.drain(); await domain.close(); });
   return history;
 }

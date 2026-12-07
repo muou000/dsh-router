@@ -6,6 +6,7 @@ const path = require('node:path');
 const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
 const { setTimeout: delay } = require('node:timers/promises');
+const assert = require('node:assert/strict');
 const provider = 'acceptance-models';
 const stop = { type: 'finish', reason: { kind: 'stop' } };
 const failure = { type: 'finish', reason: { kind: 'error', failure: { code: 'RATE_LIMIT', message: 'Synthetic rate limit' } } };
@@ -20,6 +21,37 @@ function* requestTool() {
   yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: '{}' };
   yield { type: 'block-end', index: 0, block };
   yield { type: 'finish', reason: { kind: 'tool-calls' } };
+}
+
+async function verifyHistoryRead(ctx, cwd) {
+  const namespace = 'dshRouterHistory';
+  const action = `${namespace}/read`;
+  const { sessionId } = await ctx.sessionController.create({ cwd });
+  const ready = Date.now() + 5000;
+  while (!ctx.typert.local.get(action) && Date.now() < ready) await delay(25);
+  const principal = { kind: 'router-history-acceptance' };
+  const disposePolicy = ctx.remoteAccess.registerPolicy(principal.kind, { bindings: () => [{
+    role: { name: 'Read fixture history', resource: 'session', actions: [action] },
+    resource: { kind: 'session', id: sessionId },
+  }] });
+  const peer = ctx.connection.createPeer({ principal, interactions: 'none' });
+  let commandEvents = 0;
+  const disposeListener = ctx.on('session/event', (session, event) => {
+    if (session.id === sessionId && event.type.startsWith('command/')) commandEvents++;
+  });
+  const read = (agentId, caller = peer) => ctx.typertGateway.invoke({ namespace, method: 'read', args: { agentId }, peer: caller });
+  try {
+    assert.deepEqual(await read(sessionId, ctx.connection.browserPeer), []);
+    assert.deepEqual(await read(sessionId), []);
+    await assert.rejects(read('outside-the-grant'), { code: 'remote-access/denied' });
+    await assert.rejects(read(123), { code: 'remote-access/denied', details: { action, reason: 'resource-invalid' } });
+    await assert.rejects(read(123, ctx.connection.browserPeer), { code: 'gateway/input-invalid' });
+    assert.equal(commandEvents, 0);
+  } finally {
+    disposeListener();
+    await peer.dispose();
+    disposePolicy();
+  }
 }
 
 exports.inject = ['llm', 'sessions', 'sessionPersistence', 'sessionController', 'workspaceController', 'agentDefaultModel', 'commands'];
@@ -51,6 +83,7 @@ exports.apply = async function (ctx) {
       }
     }
     if (event.type === 'request/header') write({ event: 'header', provider: event.data.header.config.provider, model: event.data.header.config.model });
+    if (event.type === 'command/run' && event.data.name === 'router-history') write({ event: 'history-command' });
     if (event.type === 'tool/result') write({ event: 'tool', turn, ok: event.data.message.isError !== true });
   });
   const installed = createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));
@@ -99,10 +132,13 @@ exports.apply = async function (ctx) {
   ctx.llm.registerAdapter([provider], new Candidates());
   if (suite === 'settings') {
     const verifySettings = require('./settings.cjs');
-    ctx.inject(['settings'], settingsCtx => {
+    ctx.inject(['settings', 'connection', 'typert', 'typertGateway', 'remoteAccess'], settingsCtx => {
       setImmediate(async () => {
-        try { write(await verifySettings(settingsCtx, root, process.env.ROUTER_ACCEPTANCE_REOPEN === '1')); }
-        catch (error) { write({ event: 'settings-failed', message: error.message }); }
+        try {
+          const cold = process.env.ROUTER_ACCEPTANCE_REOPEN === '1';
+          if (!cold) await verifyHistoryRead(settingsCtx, root);
+          write(await verifySettings(settingsCtx, root, cold));
+        } catch (error) { write({ event: 'settings-failed', message: error.message }); }
       });
     });
     return;
@@ -137,10 +173,12 @@ exports.apply = async function (ctx) {
     const lookup = a => ctx.commands.execute(a, '/router-history en', [], AbortSignal.timeout(5000));
     const result = await lookup(agent), empty = await lookup(other.agent);
     if(result?.result.kind!=='success' || empty?.result.kind!=='success') throw Error('production history command failed');
+    const statusByLabel = { Succeeded: 'success', Cancelled: 'cancelled', Interrupted: 'interrupted' };
     write({ event: 'cold', selected: agent.model.current(), lastChoice: events.filter(e => e.type === 'model/selection').at(-1)?.data,
       tools: events.filter(e => e.type === 'tool/result').length, deploymentDefault: ctx.agentDefaultModel.currentSelection(),
       newSessionSelection:other.agent.model.current(), isolatedNewHistory:empty.result.text,
-      history: result.result.text.split('\n').map(line=>({ group: line.match(/Group: ([^ ]+)/)?.[1], candidate:line.match(/Actual: ([^ ]+)/)?.[1], status:line.match(/Result: ([^ ]+)/)?.[1] })) });
+      history: result.result.text.split('\n\n').map(block => ({ group: block.match(/^   Planned group: (.+)$/m)?.[1],
+        candidate: block.match(/^   Actual candidate: (.+)$/m)?.[1], status: statusByLabel[block.match(/^\d+\. (.+?) — /)?.[1]] })) });
     return;
   }
   const directory = path.join(root, 'workspace'); fs.mkdirSync(directory, { recursive: true });

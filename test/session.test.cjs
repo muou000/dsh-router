@@ -58,16 +58,30 @@ test('history can only read the receiving session and emits bounded, allowlisted
   const ids = [];
   const run = await host({ history(id) {
     ids.push(id);
-    return Array.from({ length: 33 }, (_, i) => ({ requestId: `r-${i}`, group: 'regular', ledger: ['A','B'],
-      attempts: [{ id: 'B', outcome: 'success' }], actualCandidate: 'B', actualRoute: { provider: 'fixture', model: 'large', reasoningEffort: 'high' }, status: 'success', prompt: 'PRIVATE' }));
+    return Array.from({ length: 33 }, (_, i) => ({ requestId: `req-${i}-end`, group: 'regular', ledger: ['A', 'B'],
+      attempts: [{ id: 'A', outcome: 'failed', code: 'RATE_LIMIT' }, { id: 'B', outcome: 'success' }],
+      actualCandidate: 'B', actualRoute: { provider: 'fixture', model: 'large', reasoningEffort: 'high' }, status: 'success', prompt: 'PRIVATE' }));
   } });
   const a = agent('one');
   assert.equal((await run('router-history', a, ' two')).kind, 'error');
   const { text } = await run('router-history', a, ' en');
   assert.deepEqual(ids, ['one']);
-  assert.equal(text.split('\n').length, 32);
-  assert.match(text, /Actual: B \(fixture\/large · high\)/);
-  assert.doesNotMatch(text, /PRIVATE|r-32/);
+  assert.equal(text.split('\n\n').length, 32);
+  assert.equal(text.split('\n')[0], '1. Succeeded — fixture/large');
+  assert.match(text, /Reasoning effort: high/);
+  assert.match(text, /1\. A — Failed \(RATE_LIMIT\)\n\s+2\. B — Succeeded/);
+  assert.doesNotMatch(text, /PRIVATE|req-32-end/);
+});
+
+test('history retains legacy candidate IDs and localizes receipts with no model', async () => {
+  const run = await host({ history: () => [
+    { requestId: 'legacy-request', actualCandidate: 'legacy-candidate', status: 'success' },
+    { requestId: 'missing-plan', actualCandidate: null, status: 'missing_plan' },
+  ] });
+  const { text } = await run('router-history', agent('one'));
+  assert.match(text, /^1\. 成功 — 候选: legacy-candidate/);
+  assert.match(text, /^2\. 未发布方案 — 未尝试模型/m);
+  assert.match(text, /请求 ID: legacy-request/);
 });
 
 test('the native picker default-save guard ignores Auto and preserves manual persistence', async () => {

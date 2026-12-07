@@ -2,8 +2,8 @@
   "plan": {
     "mode": "smart_saving",
     "candidates": [
-      {"id":"quick","provider":"your-provider","model":"your-fast-model","tools":true,"inputModalities":["text"]},
-      {"id":"strong","provider":"your-provider","model":"your-primary-model","tools":true,"inputModalities":["text"]}
+      {"id":"quick","provider":"your-provider","model":"your-fast-model","inputModalities":["text"]},
+      {"id":"strong","provider":"your-provider","model":"your-primary-model","inputModalities":["text"]}
     ],
     "regular":["quick"],
     "primary":["strong"],

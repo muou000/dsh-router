@@ -9,8 +9,8 @@ const entry = 'dsh-router';
 const plan = {
   mode: 'smart_saving',
   candidates: [
-    { id: 'regular', provider: 'acceptance-models', model: 'regular', tools: true, inputModalities: ['text'] },
-    { id: 'primary', provider: 'acceptance-models', model: 'primary', tools: true, quality: 100 },
+    { id: 'regular', provider: 'acceptance-models', model: 'regular', inputModalities: ['text'] },
+    { id: 'primary', provider: 'acceptance-models', model: 'primary', quality: 100 },
   ],
   regular: ['regular'],
   primary: ['primary'],
@@ -33,6 +33,7 @@ module.exports = async function verifySettings(ctx, root, cold) {
   const expectPublished = view => {
     assert.equal(view.value.plan.mode, plan.mode);
     assert.deepEqual(view.value.plan.candidates.map(candidate => candidate.model), ['regular', 'primary']);
+    assert.ok(view.value.plan.candidates.every(candidate => candidate.tools === undefined));
     assert.deepEqual(view.value.plan.regular, plan.regular);
     assert.deepEqual(view.value.plan.primary, plan.primary);
     assert.deepEqual(view.value.plan.candidates[0].inputModalities, ['text']);
