@@ -21,12 +21,11 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
   }
   async function automatic() {
     const before = rows().length;
-    const initial = 'document.querySelector(\'[data-dsh-router-auto="initial"]\')';
-    if (await check(`${initial}?.offsetWidth`)) await click(initial, 'automatic composer action');
-    else {
-      await click(nativeTrigger, 'native model menu');
-      await click('document.querySelector(\'[data-dsh-router-auto="menu"]\')', 'production automatic menu item');
-    }
+    const auto = '[role="menuitemradio"]:has([data-provider-id="dsh-router"][data-model-id="auto"])';
+    await click(nativeTrigger, 'native model menu');
+    assert.equal(await check('document.querySelector("[data-dsh-router-auto]")'), false, 'no standalone Auto control');
+    await until('model list', () => evaluate(`(()=>{if(document.querySelector(${JSON.stringify(auto)}))return true;const drill=document.querySelector('[role=menu] button[role=menuitem]');if(drill)drill.click();return false})()`));
+    await click(`document.querySelector(${JSON.stringify(auto)})`, 'Auto in the native model list');
     await until('durable automatic choice', () => rows().slice(before).some(r => r.event === 'choice' && r.provider === 'dsh-router' && r.model === 'auto'));
   }
   async function send(id, prompt, expected, marker, options = {}) {
@@ -92,7 +91,7 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
   const first = await send('simple', '今天星期几？', ['regular'], 'ACCEPT_regular_simple', {reason:'completed'});
   assert.deepEqual(first.calls[0].deploymentDefault, { provider:'acceptance-models',model:'regular' });
   await rpc('Page.reload');
-  await until('automatic restored in refreshed browser', () => check(`document.querySelector('[data-dsh-router-active]')`));
+  await until('automatic restored in refreshed browser', () => check(`${nativeTrigger}?.querySelector('[data-provider-id="dsh-router"][data-model-id="auto"]')`));
   const restored = (await history()).split('\n')[0];
   assert.match(restored, /(?:Group|组别): regular/);assert.match(restored, /(?:Candidates|候选顺序): r → p/);assert.match(restored, /(?:Actual|实际候选): r/);assert.match(restored, /success/);
   await send('complex','修改 a.rs 和 b.rs', ['primary'], 'ACCEPT_primary_complex', {reason:'completed'});

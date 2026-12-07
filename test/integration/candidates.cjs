@@ -28,17 +28,7 @@ exports.apply = async function (ctx) {
   if (!root || path.dirname(process.env.DSH_HOME) !== root || process.env.DSH_PROFILE === 'desktop') throw Error('scratch web profile required');
   const sessionFile = path.join(root, 'session-id');
   const write = row => fs.appendFileSync(path.join(root, 'observations.jsonl'), JSON.stringify(row) + '\n');
-  if (fs.readFileSync(path.join(root, 'suite'), 'utf8') === 'settings') {
-    const verifySettings = require('./settings.cjs');
-    ctx.inject(['settings'], settingsCtx => {
-      // Run after returning from apply so the Loader may finish activating the router.
-      setImmediate(async () => {
-        try { write(await verifySettings(settingsCtx.settings, process.env.ROUTER_ACCEPTANCE_REOPEN === '1')); }
-        catch (error) { write({ event: 'settings-failed', message: error.message }); }
-      });
-    });
-    return;
-  }
+  const suite = fs.readFileSync(path.join(root, 'suite'), 'utf8');
   const scenario = () => fs.readFileSync(path.join(root, 'scenario'), 'utf8').trim();
   const turns = new Map();
   ctx.on('session/event', (session, event) => {
@@ -107,6 +97,16 @@ exports.apply = async function (ctx) {
     }
   }
   ctx.llm.registerAdapter([provider], new Candidates());
+  if (suite === 'settings') {
+    const verifySettings = require('./settings.cjs');
+    ctx.inject(['settings'], settingsCtx => {
+      setImmediate(async () => {
+        try { write(await verifySettings(settingsCtx, root, process.env.ROUTER_ACCEPTANCE_REOPEN === '1')); }
+        catch (error) { write({ event: 'settings-failed', message: error.message }); }
+      });
+    });
+    return;
+  }
   if (process.env.ROUTER_ACCEPTANCE_REOPEN === '1') {
     const id = fs.readFileSync(sessionFile, 'utf8');
     const reader = await ctx.sessionPersistence.open(id, 'read');

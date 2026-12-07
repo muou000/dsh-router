@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { mkdirSync } = require('node:fs');
+const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
 const entry = 'dsh-router';
@@ -15,7 +17,8 @@ const plan = {
   budgetMicros: 0,
 };
 
-module.exports = async function verifySettings(settings, cold) {
+module.exports = async function verifySettings(ctx, root, cold) {
+  const { settings, sessionController, agentDefaultModel } = ctx;
   // Read the same JSON descriptor the browser receives and use its revision for every write.
   const describe = () => JSON.parse(JSON.stringify(settings.describe({ redactSecrets: true })))
     .find(form => form.ns === entry);
@@ -44,6 +47,26 @@ module.exports = async function verifySettings(settings, cold) {
   }
 
   assert.equal(initial.value.plan, null);
+  const catalog = await sessionController.modelCatalog();
+  const auto = { provider: 'dsh-router', model: 'auto' };
+  assert.equal(catalog.groups.find(group => group.id === auto.provider)?.models[0]?.id, auto.model);
+  assert.deepEqual(catalog.groups.find(group => group.id === 'acceptance-models')?.models.map(model => model.id),
+    ['regular', 'primary', 'judge']);
+  const workspacePath = join(root, 'workspace');
+  mkdirSync(workspacePath, { recursive: true });
+  const { workspace } = await ctx.workspaceController.create({ path: workspacePath });
+  const { sessionId } = await sessionController.create({ workspaceId: workspace.workspaceId });
+  const manual = { provider: 'acceptance-models', model: 'regular' };
+  await agentDefaultModel.saveSelection(manual);
+  const selection = await sessionController.selectModel({ sessionId, ...auto });
+  assert.deepEqual(selection.selected, auto);
+  assert.deepEqual((await sessionController.resolveAgent(sessionId)).agent.model.current(), auto);
+  // Drain any background save ordered by the native picker, then verify it never wrote Auto.
+  await agentDefaultModel.saves;
+  assert.deepEqual(agentDefaultModel.currentSelection(), manual);
+  const second = await sessionController.create({ workspaceId: workspace.workspaceId });
+  assert.deepEqual((await sessionController.resolveAgent(second.sessionId)).agent.model.current(), manual);
+
   await publish(plan, initial.revision);
   const saved = describe();
   assert.ok(saved.revision > initial.revision);

@@ -6,6 +6,7 @@ const { freezeCandidates, selectedCandidateIds } = require('./plan.cjs');
 
 const PROVIDER = 'dsh-router';
 const MODEL = 'auto';
+const MODEL_NAME = '自动 / Auto';
 const RETRYABLE = new Set(['RATE_LIMIT', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'ACCOUNT_QUOTA', 'STREAM_CLOSED', 'EMPTY_RESPONSE']);
 const KNOWN_ERRORS = new Set([...RETRYABLE, 'ABORTED', 'AUTH', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL', 'CONTENT_REFUSED', 'CONTEXT_WINDOW_EXCEEDED', 'INVALID_REQUEST', 'UNSUPPORTED_REASONING_EFFORT', 'IMAGE_OFFLOAD_REQUIRED', 'INVALID_RESPONSE', 'NO_ADAPTER']);
 
@@ -213,7 +214,9 @@ function contextWindow(llm, candidate, prepared, images, opts) {
   return Math.max(0, Math.min(...known) - extraTokens);
 }
 
-async function prepareLedger(llm, plan, decision, prior, opts, signal) {
+async function prepareLedger(ctx, plan, decision, prior, opts, signal) {
+  const { llm } = ctx;
+  const antigravity = ctx.get?.('antigravityRoutingCapabilities');
   const { images, requirements } = requestSurface(opts);
   const catalogs = new Map();
   const facts = new Map();
@@ -230,7 +233,9 @@ async function prepareLedger(llm, plan, decision, prior, opts, signal) {
       if (!member) return;
       const config = { provider, model, reasoningEffort, temperature, maxTokens, stop };
       const prepared = await abortable(() => llm.prepareCall(config, signal), signal);
-      facts.set(id, { available: true, inputModalities: supportedModalities(member, prepared),
+      facts.set(id, { available: true,
+        tools: provider === 'antigravity' ? antigravity?.tools : undefined,
+        inputModalities: supportedModalities(member, prepared),
         contextWindow: contextWindow(llm, candidate, prepared, images, opts) });
       calls.set(id, prepared);
     } catch {
@@ -266,11 +271,11 @@ function routeOf({ provider, model, reasoningEffort }) {
 
 // The registration owns Host retry policy. Each frozen candidate is dispatched
 // once; an adapter may have provider-internal retries outside the DSH protocol.
-async function* dispatch(llm, opts, plan, turn, summary, signal) {
+async function* dispatch(ctx, opts, plan, turn, summary, signal) {
   if (!plan) { summary.status = 'missing_plan'; yield failure('PLAN_MISSING'); return; }
   signal.throwIfAborted();
   summary.planDigest = plan.digest;
-  const { result: decision, prior, affinity } = await requestDecision(llm, plan, opts, turn, signal);
+  const { result: decision, prior, affinity } = await requestDecision(ctx.llm, plan, opts, turn, signal);
   const method = decision.source === 'inherited' ? 'inherited' : plan.mode === 'free_first' ? 'free_first' :
     ['model','extension','fixed','auxiliary'].includes(decision.source) ? decision.source : 'heuristic';
   summary.decision = { method, category: decision.category ?? null,
@@ -280,7 +285,7 @@ async function* dispatch(llm, opts, plan, turn, summary, signal) {
     targetTurn: decision.assessmentEligible ? prior?.turn ?? null : null,
     inherited: decision.source === 'inherited', fallback: Boolean(decision.decisionFallback), singleGroup: decision.singleGroup };
   Object.assign(summary, { group: decision.group, source: decision.source, reasonCodes: decision.reasonCodes });
-  const { calls, ledger } = await prepareLedger(llm, plan, decision, affinity, opts, signal);
+  const { calls, ledger } = await prepareLedger(ctx, plan, decision, affinity, opts, signal);
   summary.ledger = ledger.candidates.map(c => c.id);
   summary.exclusions = ledger.exclusions;
   summary.ranking = { ...ledger.ranking, positions: ledger.positions,
@@ -346,7 +351,8 @@ async function* dispatch(llm, opts, plan, turn, summary, signal) {
 function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapter, resolveRetryPolicy }) {
   const active = turnTracker(ctx);
   return new class extends LlmAdapter {
-    listModels() { return Promise.resolve([]); } // Only the session-local menu action selects this route.
+    providerInfo(provider) { return { id: provider, name: 'DSH Router' }; }
+    async listModels() { return [{ provider: PROVIDER, id: MODEL, name: MODEL_NAME }]; }
     async resolveModel(provider, model) {
       if (provider !== PROVIDER || model !== MODEL) throw new Error('Unknown automatic model route');
       const plan = getPlan();
@@ -354,7 +360,7 @@ function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapt
       // Omitting the modality field keeps the Host from converting images to
       // text handles before we can filter the concrete candidates. The Host
       // assembles a complete leading prompt and a complete current tool list.
-      return { provider, id: model, name: '自动', ...(windows.length && windows.every(n => Number.isSafeInteger(n) && n > 0)
+      return { provider, id: model, name: MODEL_NAME, ...(windows.length && windows.every(n => Number.isSafeInteger(n) && n > 0)
         ? { context: { contextWindow: Math.min(...windows) } } : {}) };
     }
     providerRetryPolicy() { return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, PROVIDER); }
@@ -370,7 +376,7 @@ function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapt
       let terminal;
       try {
         signal.throwIfAborted();
-        for await (const chunk of dispatch(ctx.llm, opts, getPlan(), turn, summary, signal)) {
+        for await (const chunk of dispatch(ctx, opts, getPlan(), turn, summary, signal)) {
           if (chunk.type === 'finish') terminal = chunk;
           else yield chunk;
         }

@@ -36,9 +36,10 @@ function setup({ run, snapshot = planOf(), metadata = {}, members = ['r','p'], r
   return { adapter, prepared, calls, records, begin, fire, send };
 }
 
-test('exact virtual route is hidden from the deployment-default menu and disables failed-step retries',async()=>{
-  const r=setup(); assert.deepEqual(await r.adapter.listModels('dsh-router'),[]);
-  assert.equal((await r.adapter.resolveModel('dsh-router','auto')).name,'自动');
+test('the native catalog advertises one Auto route with failed-step retries disabled',async()=>{
+  const r=setup();
+  assert.deepEqual(await r.adapter.listModels('dsh-router'),[{ provider:'dsh-router', id:'auto', name:'自动 / Auto' }]);
+  assert.equal((await r.adapter.resolveModel('dsh-router','auto')).name,'自动 / Auto');
   await assert.rejects(r.adapter.resolveModel('dsh-router','other'));
   assert.equal(r.adapter.providerRetryPolicy('dsh-router').maxRetries,0);
 });
