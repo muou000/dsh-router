@@ -1,6 +1,8 @@
 'use strict';
 
-const STRATEGIES = ['manual', 'quality_first', 'cheapest_with_rating_guard'];
+const { STRATEGY: DOMAIN_BALANCED, normalizeBenchmarkPolicy } = require('./benchmark-ranking.cjs');
+const { quote } = require('./pricing.cjs');
+const STRATEGIES = ['manual', 'quality_first', 'cheapest_with_rating_guard', DOMAIN_BALANCED];
 
 function quality(value, label) {
   if (!Number.isFinite(value) || value < 0 || value > 100) throw new TypeError(`${label} must be a number from 0 to 100`);
@@ -21,6 +23,11 @@ function normalizeRanking(config, ids) {
   } else if (config.anchor !== undefined || config.maxQualityGap !== undefined) {
     throw new TypeError('ranking.anchor and maxQualityGap require cheapest_with_rating_guard');
   }
+  if (config.strategy === DOMAIN_BALANCED) Object.assign(ranking, normalizeBenchmarkPolicy(config));
+  else if (config.weights !== undefined || config.qualityTolerance !== undefined || config.qualityFloors !== undefined ||
+      config.benchmarkScales !== undefined || config.benchmarkThresholds !== undefined) {
+    throw new TypeError('benchmark settings require domain_balanced');
+  }
   if (config.cacheAffinity) ranking.cacheAffinity = true;
   return ranking.strategy === 'manual' && !ranking.cacheAffinity ? undefined : ranking;
 }
@@ -39,22 +46,6 @@ function meetsQualityFloor(score, anchor, gap) {
   const base = Math.min(...parts.map(p => p.exponent));
   const [q, g, a] = parts.map(p => p.coefficient * (10n ** BigInt(p.exponent - base)));
   return q + g >= a;
-}
-
-// Integer request quotes are expressed in microunits. null denotes an unknown upper bound.
-function quote(candidate, facts, request) {
-  const fixed = facts.quoteMicros ?? candidate.quoteMicros;
-  if (fixed !== undefined) return Number.isSafeInteger(fixed) && fixed >= 0 ? BigInt(fixed) : null;
-  let numerator = 0n;
-  for (const [price, tokens] of [
-    [candidate.inputPriceMicrosPerMillion, request.inputTokens],
-    [candidate.outputPriceMicrosPerMillion, request.outputTokens],
-  ]) {
-    if (price === 0 || tokens === 0) continue;
-    if (price === undefined || tokens === undefined) return null;
-    numerator += BigInt(tokens) * BigInt(price);
-  }
-  return (numerator + 999999n) / 1000000n;
 }
 
 function compareCost(a, b) {

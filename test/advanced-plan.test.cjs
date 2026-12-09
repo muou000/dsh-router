@@ -158,6 +158,113 @@ test('smart-saving decisions reuse a successful eligible candidate in their cano
   assert.deepEqual(paths(ledger), ['regular/b','regular/a','primary/p']);
 });
 
+test('an unconfigured FrontierCode routine threshold admits the public 49.1 score', () => {
+  const id = 'frontiercode-aa-2.0';
+  const plan = compilePlan(fixed([model('best', { benchmarks: [{ id, score: 49.1 }] }),
+    model('low', { benchmarks: [{ id, score: 26 }] })], { ranking: { strategy: 'domain_balanced' } }));
+  const taskProfile = { domains: [{ id: 'coding', weight: 1, essential: true, tier: 'routine' }] };
+  const result = run(plan, { context: { taskProfile } });
+  assert.deepEqual(ids(result), ['best']);
+  const [evidence] = result.positions[0].benchmarkEvidence;
+  assert.equal(evidence.threshold, 37.55);
+  assert.equal(evidence.thresholdSource, 'eligible-pool-percentile');
+});
+
+test('benchmark routing applies a difficulty floor across essential domains before speed and price', () => {
+  const id = 'frontiercode-aa-2.0';
+  const entry = (candidate, coding, math, taskSeconds, taskCostMicros) => model(candidate, {
+    benchmarks: [{ id, score: coding, taskSeconds, taskCostMicros, timingMetric: 'aa-benchmark-estimated' },
+      { id: 'aime-2025', score: math }],
+  });
+  const raw = fixed([entry('weak', 98, 70, 1, 0), entry('reference', 95, 91, 120, 10), entry('quick', 88, 84, 30, 500)], {
+    ranking: { strategy: 'domain_balanced', benchmarkThresholds: [
+      { id, routine: 55, standard: 80, hard: 90 },
+      { id: 'aime-2025', routine: 72, standard: 80, hard: 90 },
+    ] },
+  });
+  const taskProfile = { domains: [
+    { id: 'coding', weight: 60, essential: true, tier: 'standard' },
+    { id: 'math', weight: 40, essential: true, tier: 'routine' },
+  ] };
+  const plan = compilePlan(raw);
+  const regularRoute = run(plan, { context: { taskProfile } });
+  assert.deepEqual(ids(regularRoute), ['quick', 'reference']);
+  assert.deepEqual(regularRoute.exclusions, [{ id: 'weak', reason: 'benchmark_quality_below_floor' }]);
+  assert.equal(regularRoute.positions[0].estimatedTaskSeconds, 30);
+  assert.equal(regularRoute.positions[0].estimatedTaskCostMicros, '500');
+  assert.deepEqual(regularRoute.positions[0].benchmarkEvidence.map(({ tier, threshold, thresholdSource }) => ({ tier, threshold, thresholdSource })), [
+    { tier: 'standard', threshold: 80, thresholdSource: 'configured' },
+    { tier: 'routine', threshold: 72, thresholdSource: 'configured' },
+  ]);
+  const expertRoute = run(plan, { context: { taskProfile: { difficulty: 1, domains: [
+    { id: 'coding', weight: 60, essential: true }, { id: 'math', weight: 40, essential: true },
+  ] } } });
+  assert.deepEqual(ids(expertRoute), ['reference']);
+  assert.ok(expertRoute.positions[0].benchmarkEvidence.every(item => item.tier === 'hard' && item.threshold === 90));
+});
+
+test('the same candidate can pass or fail as the weight of a supporting domain changes', () => {
+  const make = (id, code, math, taskSeconds) => model(id, { benchmarks: [
+    { id: 'frontiercode-aa-2.0', score: code, taskSeconds, timingMetric: 'aa-benchmark-estimated' },
+    { id: 'aime-2025', score: math },
+  ] });
+  const plan = compilePlan(fixed([make('fast', 95, 65, 10), make('balanced', 85, 85, 15)], {
+    ranking: { strategy: 'domain_balanced', benchmarkThresholds: [
+      { id: 'frontiercode-aa-2.0', routine: 60, standard: 80, hard: 90 },
+      { id: 'aime-2025', routine: 60, standard: 80, hard: 90 },
+    ] },
+  }));
+  const runWithWeights = (coding, math) => run(plan, { context: { taskProfile: { difficulty: 0.7, domains: [
+    { id: 'coding', weight: coding, essential: true }, { id: 'math', weight: math, essential: false },
+  ] } } });
+  assert.equal(ids(runWithWeights(80, 20))[0], 'fast');
+  const mathHeavy = runWithWeights(30, 70);
+  assert.deepEqual(ids(mathHeavy), ['balanced']);
+  assert.deepEqual(mathHeavy.exclusions, [{ id: 'fast', reason: 'benchmark_quality_below_overall' }]);
+});
+
+test('benchmark routing uses default or overridden token prices to break a time tie', () => {
+  const id = 'frontiercode-aa-2.0';
+  const timing = { id, score: 90, taskSeconds: 10, timingMetric: 'aa-benchmark-estimated', inputTokensPerTask: 100, outputTokensPerTask: 100 };
+  const rates = { defaultInputPriceMicrosPerMillion: 200_000, defaultOutputPriceMicrosPerMillion: 100_000 };
+  const plan = compilePlan(fixed([
+    model('baseline', { ...rates, benchmarks: [timing] }),
+    model('override', { ...rates, inputPriceMicrosPerMillion: 0, benchmarks: [timing] }),
+  ], { ranking: { strategy: 'domain_balanced' } }));
+  const ledger = run(plan, { context: { domain: 'coding' } });
+  assert.deepEqual(ids(ledger), ['override', 'baseline']);
+  assert.deepEqual(ledger.positions.map(p => p.estimatedTaskCostMicros), ['10', '30']);
+});
+
+test('benchmark routing skips timing when admitted candidates have different timing methods', () => {
+  const id = 'frontiercode-aa-2.0';
+  const plan = compilePlan(fixed([
+    model('fast', { outputTokensPerSecond: 900, benchmarks: [{ id, score: 99, taskSeconds: 1, timingMetric: 'aa-benchmark-wall-clock' }] }),
+    model('strong', { outputTokensPerSecond: 20, benchmarks: [{ id, score: 100, taskSeconds: 200, timingMetric: 'aa-benchmark-estimated' }] }),
+  ], { ranking: { strategy: 'domain_balanced', benchmarkThresholds: [{ id, routine: 80, standard: 90, hard: 95 }] } }));
+  const ledger = run(plan, { context: { domain: 'coding' } });
+  assert.deepEqual(ids(ledger), ['strong', 'fast']);
+  assert.ok(ledger.positions[0].reasonCodes.includes('task_time_not_comparable'));
+});
+
+test('benchmark timing falls back to one shared index edition', () => {
+  const id = 'frontiercode-aa-2.0';
+  const candidate = (name, indexVersion, taskSeconds) => model(name, { benchmarks: [
+    { id, score: 49.1 },
+    { id: `intelligence-index-v${indexVersion}`, score: 40, taskSeconds, timingMetric: 'aa-index-estimated' },
+  ] });
+  const planOf = version => compilePlan(fixed([candidate('slow', '5.0', 60), candidate('fast', version, 15)], {
+    ranking: { strategy: 'domain_balanced' },
+  }));
+  const context = { domain: 'coding' };
+  const compare = run(planOf('5.0'), { context });
+  assert.deepEqual(ids(compare), ['fast', 'slow']);
+  assert.equal(compare.positions[0].timingBenchmarkId, 'intelligence-index-v5.0');
+  const mixed = run(planOf('5.0.2'), { context });
+  assert.deepEqual(ids(mixed), ['slow', 'fast']);
+  assert.ok(mixed.positions[0].reasonCodes.includes('task_time_not_comparable'));
+});
+
 test('publication rejects invalid advanced fields and references', () => {
   const base = custom();
   for (const fields of [{defaultBranch:'other'},{branches:[]},{branches:Array(17).fill(base.branches[0])},
@@ -167,6 +274,10 @@ test('publication rejects invalid advanced fields and references', () => {
     {ranking:{strategy:'cheapest_with_rating_guard',anchor:'missing'}},
     {ranking:{strategy:'cheapest_with_rating_guard',anchor:'s',maxQualityGap:-1}},
     {ranking:{strategy:'manual',anchor:'s'}}]) assert.throws(()=>compilePlan({...base,...fields}),TypeError);
+  const required = { id: 'frontiercode-aa-2.0', routine: 15, standard: 25, hard: 40 };
+  for (const benchmarkThresholds of [[required, required], [{ ...required, hard: 20 }], [{ ...required, routine: Infinity }]]) {
+    assert.throws(() => compilePlan(fixed([model('x')], { ranking: {strategy:'domain_balanced',benchmarkThresholds} })), /benchmarkThresholds/);
+  }
   for(const q of [-1,101,NaN,'80']) assert.throws(()=>compilePlan(fixed([model('x',{quality:q})])),TypeError);
   assert.throws(()=>compilePlan(fixed([model('x',{free:1})])),TypeError);
 });

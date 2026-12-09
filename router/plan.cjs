@@ -1,7 +1,10 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
-const { quality, normalizeRanking, rankingExclusion, rankGroup, quote } = require('./ranking.cjs');
+const { quality, normalizeRanking, rankingExclusion, rankGroup } = require('./ranking.cjs');
+const { quote, estimateTaskCosts } = require('./pricing.cjs');
+const { STRATEGY: DOMAIN_BALANCED, benchmarkFacts, normalizeTaskProfile, rankByBenchmarks } = require('./benchmark-ranking.cjs');
+const { withBenchmarkData } = require('./benchmark-catalog.cjs');
 
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
@@ -38,6 +41,7 @@ function candidateOf(config) {
   for (const key of ['id', 'provider', 'model']) candidate[key] = name(config[key], `candidate.${key}`);
   if (candidate.provider === 'dsh-router') throw new TypeError('automatic route cannot target dsh-router');
   if (config.reasoningEffort !== undefined) candidate.reasoningEffort = name(config.reasoningEffort, 'reasoningEffort');
+  if (config.aaModelId !== undefined) candidate.aaModelId = name(config.aaModelId, 'aaModelId');
   // Keep the legacy field in old snapshots so their persisted plan digests remain valid.
   if (config.tools !== undefined) {
     if (typeof config.tools !== 'boolean') throw new TypeError('candidate.tools must be boolean');
@@ -45,7 +49,8 @@ function candidateOf(config) {
   }
   if (config.inputModalities !== undefined) candidate.inputModalities = [...new Set(names(config.inputModalities, 'inputModalities'))].sort();
   if (config.contextWindow !== undefined) candidate.contextWindow = count(config.contextWindow, 'contextWindow', 1);
-  for (const key of ['quoteMicros', 'inputPriceMicrosPerMillion', 'outputPriceMicrosPerMillion']) {
+  for (const key of ['quoteMicros', 'inputPriceMicrosPerMillion', 'outputPriceMicrosPerMillion',
+    'defaultInputPriceMicrosPerMillion', 'defaultOutputPriceMicrosPerMillion']) {
     if (config[key] !== undefined) candidate[key] = count(config[key], key);
   }
   if (config.quality !== undefined) candidate.quality = quality(config.quality, 'candidate.quality');
@@ -53,7 +58,7 @@ function candidateOf(config) {
     if (typeof config.free !== 'boolean') throw new TypeError('candidate.free must be boolean');
     candidate.free = config.free;
   }
-  return candidate;
+  return Object.assign(candidate, benchmarkFacts(config));
 }
 
 function groupIds(value, label, ids, required = false) {
@@ -169,8 +174,23 @@ function selectPath(snapshot, requested, category) {
   return { category: branch?.id ?? 'smart_saving', groups };
 }
 
-function selectedCandidateIds(snapshot, group, category) {
-  const path = selectPath(snapshot, group, category);
+function taskPath(snapshot, group, category, context) {
+  if (snapshot.ranking?.strategy !== DOMAIN_BALANCED) return selectPath(snapshot, group, category);
+  if (context.skipTaskProfile) return { ...selectPath(snapshot, group, category), skipTaskProfile: true };
+  const taskProfile = normalizeTaskProfile(context.taskProfile, context.domain ?? 'general', context.fallbackDifficulty);
+  const unavailable = context.taskProfileUnavailable === true || !taskProfile || taskProfile.source === 'unavailable';
+  const groupMode = snapshot.mode === 'smart_saving' || snapshot.mode === 'custom_branches';
+  const forcePrimary = unavailable || context.restrictPrimary === true;
+  const path = selectPath(snapshot, forcePrimary && groupMode ? 'primary' : group, category);
+  if (!unavailable && context.taskProfile != null && context.taskProfileVerified === true && groupMode && !forcePrimary) {
+    const pooledPath = selectPath(snapshot, 'regular', category);
+    return { ...pooledPath, taskProfile, pooled: true, plannedGroup: path.groups[0][0] };
+  }
+  return { ...path, taskProfile: unavailable ? null : taskProfile, unavailable };
+}
+
+function selectedCandidateIds(snapshot, group, category, context = {}) {
+  const path = taskPath(snapshot, group, category, context);
   return new Set(path.groups.flatMap(([, ids]) => ids));
 }
 
@@ -181,12 +201,13 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
   validateRequirements(requirements);
   const budgets = [snapshot.budgetMicros, requirements.budgetMicros].filter(v => v !== undefined);
   const budget = budgets.length ? Math.min(...budgets) : undefined;
-  const { category, groups } = selectPath(snapshot, group, context.category);
-  const startGroup = groups[0][0];
+  const { category, groups, taskProfile, pooled, plannedGroup, unavailable, skipTaskProfile } = taskPath(snapshot, group, context.category, context);
+  const startGroup = plannedGroup ?? groups[0][0];
   const strategy = snapshot.ranking?.strategy ?? 'manual';
+  const benchmarkRanking = strategy === DOMAIN_BALANCED;
   const byId = new Map(snapshot.candidates.map(c => [c.id, c]));
   const anchor = byId.get(snapshot.ranking?.anchor)?.quality;
-  const match = snapshot.ranking?.cacheAffinity && context.preferredGroup === startGroup
+  const match = !benchmarkRanking && snapshot.ranking?.cacheAffinity && context.preferredGroup === startGroup
     && (snapshot.mode !== 'custom_branches' || context.preferredCategory === category)
     && (context.preferredPlanDigest === undefined || context.preferredPlanDigest === snapshot.digest);
   const seen = new Set();
@@ -194,30 +215,49 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
   const positions = [];
   const exclusions = [];
   let affinityApplied = false;
-  for (const [groupId, ids] of groups) {
+  const candidateGroups = groups.map(([groupId, ids]) => {
     const rows = [];
     for (const id of ids) {
       const candidate = byId.get(id);
       const facts = catalogFacts.get(id);
       const cost = facts ? quote(candidate, facts, requirements) : null;
       const reason = seen.has(id) ? 'duplicate_candidate' : exclusion(candidate, facts, requirements, budget, cost)
-        ?? rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap);
+        ?? (benchmarkRanking ? null : rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap));
       seen.add(id);
       if (reason) exclusions.push({ id, reason });
-      else rows.push({ candidate, cost });
+      else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(candidate, facts.benchmarkMatch) : candidate, cost, facts, groupId });
     }
-    const preferredId = match && groupId === startGroup ? context.preferredCandidateId : undefined;
-    for (const row of rankGroup(rows, strategy, preferredId)) {
-      const { candidate, cost, affinity } = row;
-      const reasonCodes = [strategy];
+    return rows;
+  });
+  for (const [index, rows] of (pooled ? [candidateGroups.flat()] : candidateGroups).entries()) {
+    const preferredId = match && index === 0 ? context.preferredCandidateId : undefined;
+    let ranked;
+    if (benchmarkRanking && (unavailable || skipTaskProfile)) {
+      for (const row of rows) row.metrics = { reasonCodes: [unavailable ? 'task_profile_unavailable' : 'auxiliary_request', 'published_order'] };
+      ranked = rows;
+    } else if (benchmarkRanking) {
+      const allowPublishedFallback = !context.taskProfileVerified && taskProfile.source === 'heuristic';
+      const result = rankByBenchmarks(rows, taskProfile, snapshot.ranking, estimateTaskCosts, allowPublishedFallback);
+      exclusions.push(...result.exclusions);
+      ranked = result.rows;
+    } else ranked = rankGroup(rows, strategy, preferredId);
+    for (const { candidate, cost, affinity, metrics, groupId, facts } of ranked) {
+      const { reasonCodes: scoreReasons = [], ...evidence } = metrics ?? {};
+      const reasonCodes = [strategy, ...scoreReasons];
+      if (pooled) reasonCodes.push('task_profile_compares_both_groups');
       if (cost === null && strategy !== 'manual') reasonCodes.push('cost_unknown');
       if (affinity) { reasonCodes.push('cache_affinity'); affinityApplied = true; }
       candidates.push(candidate);
-      positions.push({ id: candidate.id, group: groupId, quality: candidate.quality ?? null, costMicros: cost?.toString() ?? null, reasonCodes });
+      const aa = facts.benchmarkMatch;
+      const benchmarkSnapshot = aa?.status === 'matched'
+        ? { modelId: aa.modelId, effort: aa.effort, date: aa.snapshotDate } : undefined;
+      positions.push({ id: candidate.id, group: groupId, quality: candidate.quality ?? null, costMicros: cost?.toString() ?? null,
+        ...evidence, ...(benchmarkSnapshot && { benchmarkSnapshot }), reasonCodes });
     }
   }
+  const domain = taskProfile?.domains.reduce((a, b) => a.weight >= b.weight ? a : b).id;
   return frozen({ candidates, exclusions, digest: snapshot.digest, group: startGroup, category, positions,
-    ranking: { strategy, affinityApplied } });
+    ranking: { strategy, affinityApplied, ...(taskProfile && { domain, taskProfile }) } });
 }
 
 module.exports = { compilePlan, freezeCandidates, selectedCandidateIds };

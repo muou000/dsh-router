@@ -2,6 +2,7 @@
 
 function exclusion(row, digest) {
   if (row.planDigest !== digest) return 'other_plan';
+  if (row.ranking?.strategy === 'domain_balanced') return 'benchmark_ranking';
   const d = row.decision;
   if (!d) return 'no_decision_evidence';
   if (d.inherited) return 'inherited';

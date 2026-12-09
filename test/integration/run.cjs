@@ -54,7 +54,8 @@ async function freePort() {
 function start(file,args,options) { const p=spawn(file,args,{...options,windowsHide:true}); procs.add(p); return p; }
 function environment(root) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(SystemRoot|windir|TEMP|TMP|ComSpec|ProgramFiles(\(x86\))?|PATH|PATHEXT|LOCALAPPDATA|APPDATA|USERPROFILE)$/i.test(k)));
-  return {...env, DSH_HOME:path.join(root,'home'),ROUTER_ACCEPTANCE_ROOT:root,DSH_INSTALL_DIR:install,DSH_NODE_EXECUTABLE:exe,ELECTRON_RUN_AS_NODE:'1',NO_COLOR:'1'};
+  return {...env, DSH_HOME:path.join(root,'home'),ROUTER_ACCEPTANCE_ROOT:root,DSH_INSTALL_DIR:install,DSH_NODE_EXECUTABLE:exe,ELECTRON_RUN_AS_NODE:'1',NO_COLOR:'1',
+    ...(process.env.ROUTER_TEST_SNAPSHOT_FILE ? { ROUTER_TEST_SNAPSHOT_FILE: process.env.ROUTER_TEST_SNAPSHOT_FILE } : {})};
 }
 function readRows(root) {
   const file=path.join(root,'observations.jsonl');
@@ -80,16 +81,29 @@ function prepare(root, env, suite, endpoint) {
   fs.writeFileSync(manifestPath,JSON.stringify(manifest));
   const local=path.join(profile,'node_modules',...pkg.name.split('/')); fs.mkdirSync(local,{recursive:true});
   for(const item of ['package.json',...pkg.files]) {
+    // The source fixture copies the included directory; npm handles exclusions
+    // separately when it builds the actual release tarball.
+    if (item.startsWith('!')) continue;
     if(path.isAbsolute(item)||item.split(/[\\/]/).includes('..'))throw Error('invalid package file');
     const dest=path.join(local,item);fs.mkdirSync(path.dirname(dest),{recursive:true});
-    fs.cpSync(path.join(source,item),dest,{recursive:true,dereference:true});
+    fs.cpSync(path.join(source,item),dest,{recursive:true,dereference:true,
+      filter: entry => path.relative(source,entry).replaceAll('\\','/') !== 'router/data'});
   }
   const fixture=path.join(root,'candidates.cjs');fs.copyFileSync(path.join(__dirname,'candidates.cjs'),fixture);
   fs.copyFileSync(path.join(__dirname,'advanced.cjs'),path.join(root,'advanced.cjs'));
   fs.writeFileSync(path.join(root,'suite'),suite);
   const patch=path.join(root,'fixture.yml');
   const routerOverride = suite === 'settings' ? '' : `- id: dsh-router\n  config: ${JSON.stringify(config(suite, endpoint))}\n`;
-  if (suite === 'settings') fs.copyFileSync(path.join(__dirname, 'settings.cjs'), path.join(root, 'settings.cjs'));
+  if (suite === 'settings') {
+    fs.copyFileSync(path.join(__dirname, 'settings.cjs'), path.join(root, 'settings.cjs'));
+    const snapshotPath = path.join(root, 'aa-snapshot.json');
+    fs.writeFileSync(snapshotPath, JSON.stringify({
+      schemaVersion: 1, capturedAt: '2026-12-01T00:00:00.000Z', padding: 'x'.repeat(650000), models: ['low', 'high'].map((effort, index) => ({
+        id: `acceptance-regular-${effort}`, modelIds: ['regular'], effort,
+        benchmarks: [{ id: 'frontiercode-aa-2.0', score: 30 + index }],
+      })),
+    }));
+  }
   fs.writeFileSync(patch, `${routerOverride}- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n`);
   fs.writeFileSync(path.join(root,'scenario'),'startup');
   return patch;

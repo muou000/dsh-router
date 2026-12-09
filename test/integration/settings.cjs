@@ -1,7 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const { mkdirSync } = require('node:fs');
+const { mkdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
 
@@ -40,14 +40,48 @@ module.exports = async function verifySettings(ctx, root, cold) {
     assert.equal(view.value.plan.budgetMicros, 0);
   };
   const publish = (value, revision) => settings.mutate(entry, [{ op: 'set', path: ['plan'], value }], revision);
+  const namespace = 'dshRouterBenchmarks';
+  const invoke = (method, args = {}) => ctx.typertGateway.invoke({ namespace, method, peer: ctx.connection.browserPeer, args });
+  const lookup = reasoningEffort => invoke('lookup', { provider: 'acceptance-models', model: 'regular', reasoningEffort, aaModelId: '' });
   if (cold) {
     expectPublished(initial);
+    assert.equal((await invoke('getStatus')).status, 'available');
+    assert.equal((await lookup('high')).benchmarks[0].score, 52);
     await publish(null, initial.revision);
     assert.equal(describe().value.plan, null);
     return { event: 'cold' };
   }
 
-  assert.equal(initial.value.plan, null);
+  assert.equal(initial.value.plan ?? null, null);
+  assert.equal((await invoke('getStatus')).status, 'empty');
+  const snapshotPath = join(root, 'aa-snapshot.json');
+  const snapshot = JSON.parse(readFileSync(snapshotPath, 'utf8'));
+  const uploaded = await invoke('importSnapshot', { json: JSON.stringify(snapshot) });
+  assert.equal(uploaded.status, 'imported');
+  assert.equal(uploaded.modelCount, 2);
+  assert.equal((await lookup('low')).benchmarks[0].score, 30);
+  assert.equal((await lookup('high')).benchmarks[0].score, 31);
+  assert.equal((await lookup('')).status, 'ambiguous');
+  await assert.rejects(invoke('importSnapshot', { json: '{' }), { code: 'dsh-router/snapshot-invalid' });
+  assert.equal((await lookup('high')).benchmarks[0].score, 31);
+  if (process.env.ROUTER_TEST_SNAPSHOT_FILE) {
+    const json = readFileSync(process.env.ROUTER_TEST_SNAPSHOT_FILE, 'utf8');
+    const source = JSON.parse(json);
+    const actual = await invoke('importSnapshot', { json });
+    assert.equal(actual.status, 'imported');
+    assert.equal(actual.modelCount, source.models.length);
+    assert.ok(actual.modelCount > 0);
+    assert.equal((await invoke('getStatus')).modelCount, actual.modelCount);
+    const variant = source.models.find(model => model.effort && model.benchmarks?.length);
+    assert.ok(variant, 'the supplied snapshot contains a measured reasoning variant');
+    const matched = await invoke('lookup', { provider: 'acceptance-models', model: variant.modelIds[0] ?? variant.id,
+      reasoningEffort: variant.effort, aaModelId: variant.id });
+    assert.equal(matched.modelId, variant.id);
+  }
+  snapshot.models.find(model => model.effort === 'high').benchmarks[0].score = 52;
+  assert.equal((await invoke('importSnapshot', { json: JSON.stringify(snapshot) })).status, 'imported');
+  await sessionController.modelCatalog();
+  assert.equal((await lookup('high')).benchmarks[0].score, 52);
   const catalog = await sessionController.modelCatalog();
   const auto = { provider: 'dsh-router', model: 'auto' };
   assert.equal(catalog.groups.find(group => group.id === auto.provider)?.models[0]?.id, auto.model);

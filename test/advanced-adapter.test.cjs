@@ -112,6 +112,54 @@ test('custom category change isolates history and limits discovery to the select
   env.prepared.length=0;env.catalog.length=0;p=.3;s.start();await s.send();assert.deepEqual(env.prepared,['judge','p']);assert.deepEqual(env.catalog,['classifier','p-binding']);
 });
 
+test('Auto uses one semantic profile for the turn and dispatches a fast model that passes both domains', async () => {
+  const domainProfile = { domains: [
+    { id: 'coding', weight: 6, essential: true, tier: 'routine' }, { id: 'math', weight: 4, essential: true, tier: 'hard' },
+  ] };
+  const candidates = [
+    ['r', 49.1, 70, 1], ['backup', 42, 81, 10], ['p', 48, 94, 30],
+  ].map(([id, coding, math, taskSeconds]) => ({ ...candidate(id), benchmarks: [
+    { id: 'frontiercode-aa-2.0', score: coding, taskSeconds, timingMetric: 'aa-benchmark-estimated' },
+    { id: 'aime-2025', score: math },
+  ] }));
+  const env = lab({ plan: smart({ candidates, ranking: { strategy: 'domain_balanced', benchmarkThresholds: [
+    { id: 'frontiercode-aa-2.0', routine: 40, standard: 45, hard: 48 },
+    { id: 'aime-2025', routine: 60, standard: 70, hard: 80 },
+  ] } }),
+    judge: body => {
+      assert.ok(body.task_profile_domains.includes('math'));
+      return { pSimple: 0.1, ...domainProfile };
+    } });
+  const s = env.session();
+  s.start('实现一个数学求解器并验证边界条件');
+  await s.send();
+  s.accepted({ content: [{ type: 'tool-call', id: 'call', name: 'read', arguments: '{}' }] });
+  s.result();
+  s.closeStep();
+  s.nextStep();
+  await s.send();
+  assert.deepEqual(env.executions, ['backup', 'backup']);
+  assert.equal(env.decisions.length, 1);
+  assert.equal(env.receipts[0].actualGroup, 'regular');
+  assert.equal(env.receipts[0].ranking.taskProfile.source, 'model');
+  assert.equal(env.receipts[1].ranking.taskProfile.source, 'inherited');
+  assert.equal(env.receipts[0].ranking.taskProfile.domains[0].weight, 0.6);
+  assert.deepEqual(env.receipts[1].ranking.taskProfile.domains.map(d => d.tier), ['routine', 'hard']);
+  assert.deepEqual(env.receipts[0].ranking.positions[0].benchmarkEvidence.map(item => item.threshold), [40, 80]);
+  assert.ok(env.receipts[0].exclusions.some(row => row.id === 'r' && row.reason === 'benchmark_quality_below_floor'));
+});
+
+test('Auto uses the published primary path when the configured task classifier returns invalid domains', async () => {
+  const env = lab({ plan: smart({ ranking: { strategy: 'domain_balanced' } }),
+    judge: () => ({ difficulty: 0.3, domains: [{ id: 'unknown', weight: 1, essential: true }] }) });
+  const s = env.session();
+  s.start('please implement this');
+  await s.send();
+  assert.deepEqual(env.executions, ['p']);
+  assert.equal(env.receipts[0].decision.fallback, true);
+  assert.ok(env.receipts[0].ranking.positions[0].reasonCodes.includes('task_profile_unavailable'));
+});
+
 test('request deadline during classification terminates the user request without executing fallback',async()=>{
   const keep=setInterval(()=>{},500);try {
     const env=lab({deadlineMs:15,judge:()=>new Promise(()=>{})}),s=env.session();s.start();const frames=await s.send();

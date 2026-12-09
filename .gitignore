@@ -1,0 +1,3 @@
+# Benchmark snapshots are private data imported through Settings.
+/router/data/
+/aa-router-snapshot*.json

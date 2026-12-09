@@ -64,9 +64,23 @@ function formatHistory(records, lang) {
         const facts = [...(p.reasonCodes || [])];
         if (p.quality != null) facts.push(`quality=${p.quality}`);
         if (p.costMicros != null) facts.push(`quoteMicros=${p.costMicros}`);
+        if (p.benchmarkId) facts.push(p.benchmarkScore == null ? p.benchmarkId : `${p.benchmarkId}=${p.benchmarkScore}`);
+        if (p.qualityFloor != null) facts.push(`qualityFloor=${p.qualityFloor}`);
+        if (p.requiredCapability != null) facts.push(`requiredCapability=${p.requiredCapability}`);
+        if (p.estimatedTaskSeconds != null) facts.push(`${p.estimatedTaskSeconds}s (${p.timingBenchmarkId}, ${p.timingMetric})`);
+        else if (p.taskSeconds != null) facts.push(`${p.taskSeconds}s (${p.timingMetric})`);
+        else if (p.outputTokensPerSecond != null) facts.push(`${p.outputTokensPerSecond} tokens/s`);
+        if (p.estimatedTaskCostMicros != null) facts.push(`estimatedTaskCostMicros=${p.estimatedTaskCostMicros}`);
+        if (p.benchmarkCostMicros != null) facts.push(`benchmarkCostMicros=${p.benchmarkCostMicros}`);
+        if (p.referenceCostMicros != null) facts.push(`referenceCostMicros=${p.referenceCostMicros}`);
+        if (p.costSource) facts.push(`costSource=${p.costSource}`);
+        if (p.blendedScore != null) facts.push(`score=${p.blendedScore.toFixed(2)}`);
         return `${p.id}[${p.group}]${facts.length ? ` (${facts.join(', ')})` : ''}`;
       });
-      add(ranking, row.ranking.strategy);
+      const profile = row.ranking.taskProfile;
+      const decisionFacts = profile && [`difficulty=${profile.difficulty}`,
+        ...profile.domains.map(d => `${d.id}=${d.weight.toFixed(3)}${d.essential ? '*' : ''}`)];
+      add(ranking, [row.ranking.strategy, row.ranking.domain, ...(decisionFacts ?? [])].filter(Boolean).join(' · '));
       for (const position of positions) lines.push(`     ${position}`);
     }
     add(request, row.requestId);

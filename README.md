@@ -4,8 +4,8 @@ DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、
 
 ## 安装与使用
 
-1. 在 DSH 的 **插件 → 添加插件** 中安装并启用 `@muou000/dsh-router` 0.2.3 或更新版本。本地开发也可以选择仓库的包根目录，完成后可通过同一入口用 npm 版本替换本地安装。
-2. 打开 **设置 → 自动模型选择**，从已配置供应商的模型列表添加常规模型和主力模型。判断模型可从同一目录选择，也可使用内置规则。点击 **发布方案** 保存，校验失败时会保留草稿。API key 等连接凭据由各供应商插件管理。
+1. 在 DSH 的 **插件 → 添加插件** 中安装并启用 `@muou000/dsh-router` 0.3.0 或更新版本。本地开发也可以选择仓库的包根目录，完成后可通过同一入口用 npm 版本替换本地安装。
+2. 打开 **设置 → 自动模型选择**，选择本地评测快照 JSON 导入，再从已配置供应商的模型列表添加常规模型和主力模型。判断模型可从同一目录选择，也可使用内置规则。点击 **发布方案** 保存，校验失败时会保留草稿。API key 等连接凭据由各供应商插件管理。
 3. 在会话中打开 **模型 → 自动 / Auto**，也可输入 `/router-auto`。没有活动计划时，会话会提示配置。切换到具体模型后，下次请求使用手动选择。
 4. 打开 **路由记录**，可以先看最近请求使用的模型、所选组别和执行结果，再展开查看决策原因、候选顺序及尝试详情。也可用 `/router-history` 查看文字版。每个会话最多保留 32 条记录，不保存提示和回答正文。
 
@@ -21,7 +21,8 @@ Regular 可以在候选耗尽后进入已配置的 Primary。直接选 Primary �
 
 - `custom_branches` 用 `branches` 声明各任务类别的 `id`、`description`、`regular` 以及可选的 `primary`。`defaultBranch` 指向默认类别。选组和故障接力限于所选类别。参见[含写作与审阅两个类别的完整计划](examples/advanced-plan.json)。
 - `free_first` 先按 `free` 数组尝试已明确标记 `free: true` 的候选，再按可选的 `primary` 列表兜底。若同时配置硬预算，免费来源也应明确给出 `quoteMicros: 0` 或可靠的零费率。免费资格和价格由计划维护者核实。
-- `ranking.strategy` 可选 `manual`（默认）、`quality_first` 或 `cheapest_with_rating_guard`。后两种使用候选的 `quality`（0–100）。质量优先先比评分、后比报价；成本优先先排除低于 `anchor` 评分快照减 `maxQualityGap` 的候选，再比报价与评分。缺少必需评分或锚点时记录排除原因，未知报价排在已知报价之后。完全并列时保留声明顺序。`cacheAffinity: true` 允许同计划、同类别和同组里上次实际成功的候选，在通过本次资格与质量门槛后提前。这是一种上下文复用偏好。
+- `ranking.strategy` 可选 `manual`（默认）、`quality_first`、`cheapest_with_rating_guard` 或 `domain_balanced`。`quality_first` 和 `cheapest_with_rating_guard` 使用候选的 `quality`（0–100）。质量优先先比评分、后比报价；成本优先先排除低于 `anchor` 评分快照减 `maxQualityGap` 的候选，再比报价与评分。缺少必需评分或锚点时记录排除原因，未知报价排在已知报价之后。完全并列时保留声明顺序。`cacheAffinity: true` 可在遵守当前排序策略规则时，让上次成功的合格候选优先。
+- `domain_balanced` 可在设置中启用。判断模型给出各领域的难度与权重，路由器按榜单的分档门槛筛选候选，再依次比较每任务耗时和模型价格。同一供应商模型可以按推理档位分别加入候选。[配置和 Artificial Analysis 快照导入](docs/domain-benchmark-routing.md)
 
 `decision.type` 默认 `heuristic`。设为 `model` 时，`provider` 与 `model` 指定一个已在 DSH 配置的决策模型。每个符合条件的新用户轮次最多发起一次无工具的判定调用，并产生该模型的请求用量。决策模型判断本轮简单概率、上一段实际交付的能力分和历史问题延续概率。三个值的范围均为 0–1。默认 `simpleThreshold` 为 0.8，`competenceFloor` 为 0.5，`timeoutMs` 为 5000；能力分恰好 0.5 已达标。只有完整且匹配的前阶段评分可触发保护。延续概率低于 0.5 时回到本轮基础选择，相关性缺失时保留已成立的保护。
 

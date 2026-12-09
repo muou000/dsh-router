@@ -1,6 +1,6 @@
 {
   "name": "@muou000/dsh-router",
-  "version": "0.2.4",
+  "version": "0.3.0",
   "description": "Session-local automatic model selection for DeepSeek Harness",
   "repository": { "type": "git", "url": "git+https://github.com/muou000/dsh-router.git" },
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },
@@ -11,7 +11,7 @@
     "./icon": "./icon.svg"
   },
   "engines": { "dsh": "0.2.2-rc.5" },
-  "files": ["index.cjs", "router", "locale", "icon.svg", "cordis.patch.yml", "examples/plan.json", "examples/advanced-plan.json", "docs/acceptance.md", "docs/advanced-acceptance.md", "README.md"],
+  "files": ["index.cjs", "router", "!router/data/**", "locale", "icon.svg", "cordis.patch.yml", "scripts/sync-artificial-analysis.mjs", "scripts/convert-aa-store.mjs", "examples/plan.json", "examples/advanced-plan.json", "docs/acceptance.md", "docs/advanced-acceptance.md", "docs/domain-benchmark-routing.md", "docs/research/artificial-analysis-task-metrics.md", "docs/research/multidomain-routing-formula.md", "README.md"],
   "scripts": { "test": "node --test test/*.test.cjs" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },

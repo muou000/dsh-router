@@ -1,5 +1,6 @@
 'use strict';
 const { classify } = require('./classify.cjs');
+const { STRATEGY: DOMAIN_BALANCED, TASK_DOMAINS, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 const { projectDecision } = require('./decision-context.cjs');
 const { MAX_BYTES, onlyKeys, probability, normalizeDecision, parseStrict, extensionCall } = require('./extension.cjs');
 
@@ -8,6 +9,12 @@ const MODEL_PROMPT = [
   'Return only one JSON object. For branches include category (a published category ID matching the current task, otherwise default_category). Omit category for smart_saving.',
   'Return pSimple (probability that the current request is bounded routine work), competence (how well the preceding_stage completed its own goal), applicability (probability that its unresolved problem still affects the current request).',
   'Use numbers in [0,1] or null when unknown. 0 competence indicates a failed essential goal, 0.5 partial progress, 1 fulfilled. Give null historical judgments without a complete preceding_stage.',
+].join(' ');
+const PROFILE_PROMPT = [
+  'Include domains, an array of 1 to 6 objects. Each object has an id from the supplied task_profile_domains, a positive relative weight at most 100, essential (boolean), and tier (routine, standard, or hard).',
+  'Set tier per domain. Routine uses established steps, standard requires applied reasoning, and hard requires expert work, unfamiliar constraints, or demanding verification.',
+  'Assign weights by contribution to task quality. Mark at least one domain essential, and mark each domain without which the main deliverable fails.',
+  'Judge the work requested by the user, including deliverables and constraints. Use general alone only if no specific domain applies.',
 ].join(' ');
 
 const outputError = () => { throw Error('decision_invalid_output'); };
@@ -37,18 +44,29 @@ function base(plan, request) {
 }
 
 function reduceModel(plan, config, answer, preceding) {
-  if (!onlyKeys(answer, ['category','pSimple','competence','applicability'])) outputError();
-  const category = scopeOf(plan, answer);
+  const profiled = plan.ranking?.strategy === DOMAIN_BALANCED;
+  const keys = ['category', 'pSimple', 'competence', 'applicability'];
+  if (profiled) keys.push('difficulty', 'domains');
+  if (!onlyKeys(answer, keys)) outputError();
+  const taskProfile = profiled ? normalizeTaskProfile({ difficulty: answer.difficulty, domains: answer.domains, source: 'model' }) : null;
+  if (profiled && !taskProfile) outputError();
+  const category = ['fixed_model', 'free_first'].includes(plan.mode) ? null : scopeOf(plan, answer);
+  if (category === null && Object.hasOwn(answer, 'category')) outputError();
   const singleGroup = !selectedScope(plan, category).primary.length;
   const assessmentEligible = preceding?.complete === true && preceding.category === category;
   const competence = assessmentEligible && probability(answer.competence) ? answer.competence : null;
   const applicability = assessmentEligible && probability(answer.applicability) ? answer.applicability : null;
   const pSimple = probability(answer.pSimple) ? answer.pSimple : null;
-  const protectedStage = !singleGroup && pSimple !== null && competence !== null && competence < config.competenceFloor && (applicability === null || applicability >= 0.5);
-  const group = singleGroup || (!protectedStage && pSimple !== null && pSimple >= config.simpleThreshold) ? 'regular' : 'primary';
-  const reason = singleGroup ? 'single_group' : pSimple === null ? 'degree_unavailable' : protectedStage ? 'low_competence' : group === 'regular' ? 'simple_task' : 'complex_task';
+  const protectedStage = !singleGroup && (pSimple !== null || taskProfile !== null) && competence !== null
+    && competence < config.competenceFloor && (applicability === null || applicability >= 0.5);
+  const hasHardRequirement = taskProfile?.domains.some(domain => domain.essential && domain.tier === 'hard');
+  const routine = pSimple !== null ? pSimple >= config.simpleThreshold : taskProfile && !hasHardRequirement;
+  const group = plan.mode === 'free_first' ? 'free' : plan.mode === 'fixed_model' || singleGroup || (!protectedStage && routine) ? 'regular' : 'primary';
+  const reason = protectedStage ? 'low_competence' : taskProfile ? 'task_profile_model' : singleGroup ? 'single_group'
+    : pSimple === null ? 'degree_unavailable' : group === 'regular' ? 'simple_task' : 'complex_task';
   return { group, category, singleGroup, source:'model', reasonCodes:[reason], score:null, digest:plan.digest,
-    pSimple, competence, applicability, protected:protectedStage, assessmentEligible, decisionFallback:null };
+    pSimple, competence, applicability, protected:protectedStage, assessmentEligible, decisionFallback:null,
+    ...(taskProfile && { taskProfile }) };
 }
 function reduceExtension(plan, answer, preceding) {
   if (!onlyKeys(answer,['category','group','reason','assessment'])) outputError();
@@ -81,7 +99,8 @@ async function modelCall(llm, config, payload, signal) {
   if (!advertised.some(entry => entry.provider === request.provider && entry.id === request.model)) unavailable();
   const prepared = await bounded(signal, () => llm.prepareCall(request, signal));
   if (prepared.config.provider !== request.provider || prepared.config.model !== request.model) unavailable();
-  const options = { ...prepared.config, system:MODEL_PROMPT, tools:[], signal,
+  const profilePrompt = Object.hasOwn(payload, 'task_profile_domains') ? ` ${PROFILE_PROMPT}` : '';
+  const options = { ...prepared.config, system:MODEL_PROMPT + profilePrompt, tools:[], signal,
     messages:[{ role:'user', content:[{ type:'text', text:JSON.stringify(payload) }] }],
   };
   const iter = prepared.stream(options)[Symbol.asyncIterator]();
@@ -114,12 +133,26 @@ async function decide(plan, request, { llm, signal, fetchImpl } = {}) {
   signal?.throwIfAborted();
   const config = normalizeDecision(plan.decision);
   const local = { ...base(plan, request), method: config.type, threshold: null };
-  if (['fixed_model','free_first'].includes(plan.mode) || config.type === 'heuristic' || request.continuation || (request.purpose && request.purpose !== 'main')) return local;
+  const profiled = plan.ranking?.strategy === DOMAIN_BALANCED;
+  const classifyProfile = profiled && config.type === 'model';
+  if (request.purpose && request.purpose !== 'main') return local;
+  if (request.continuation) {
+    const previous = request.previous;
+    if (profiled && previous?.digest === plan.digest && previous.taskProfile &&
+        (local.source === 'inherited' || ['fixed_model', 'free_first'].includes(plan.mode))) {
+      const source = ['model', 'inherited'].includes(previous.taskProfile.source) ? 'inherited' : previous.taskProfile.source;
+      return { ...local, source: 'inherited', reasonCodes: ['same_turn'],
+        taskProfile: { ...previous.taskProfile, source }, protected: previous.protected };
+    }
+    return local;
+  }
+  if ((!classifyProfile && ['fixed_model', 'free_first'].includes(plan.mode)) || config.type === 'heuristic') return local;
   const deadline = new AbortController();
   const timer = setTimeout(() => deadline.abort(new Error('decision_timeout')), config.timeoutMs);
   const child = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   try {
     const body = projectDecision(plan, request);
+    if (classifyProfile) body.task_profile_domains = TASK_DOMAINS;
     const result = await bounded(child, () => config.type === 'model' ? modelCall(llm, config, body, child) : extensionCall(config.endpoint, body, child, fetchImpl));
     child.throwIfAborted();
     const decision = config.type === 'model' ? reduceModel(plan, config, result, body.preceding_stage) : reduceExtension(plan, result, body.preceding_stage);
@@ -127,7 +160,9 @@ async function decide(plan, request, { llm, signal, fetchImpl } = {}) {
   } catch (error) {
     signal?.throwIfAborted();
     const code = deadline.signal.aborted ? 'decision_timeout' : ['decision_invalid_output','decision_input_unavailable','decision_input_oversize','decision_output_oversize'].includes(error?.message) ? error.message : 'decision_unavailable';
-    return { ...local, source:'fallback', reasonCodes:[code, ...local.reasonCodes], decisionFallback:code };
+    const group = classifyProfile && !['fixed_model', 'free_first'].includes(plan.mode)
+      && selectedScope(plan, local.category).primary.length ? 'primary' : local.group;
+    return { ...local, group, source:'fallback', reasonCodes:[code, ...local.reasonCodes], decisionFallback:code };
   } finally {
     clearTimeout(timer);
     deadline.abort();

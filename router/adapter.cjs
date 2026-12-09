@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { decide } = require('./decision.cjs');
 const { freezeCandidates, selectedCandidateIds } = require('./plan.cjs');
+const { STRATEGY: DOMAIN_BALANCED, requestDomain, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 
 const PROVIDER = 'dsh-router';
 const MODEL = 'auto';
@@ -55,7 +56,7 @@ function acceptAssistant(state, event) {
     return;
   }
   const identity = { planDigest: receipt.planDigest, category: receipt.decision.category,
-    group: receipt.actualGroup, candidateId: receipt.actualCandidate, selectedGroup: receipt.group };
+    domain: receipt.ranking?.domain, group: receipt.actualGroup, candidateId: receipt.actualCandidate, selectedGroup: receipt.group };
   if (state.executed && Object.keys(identity).some(key => identity[key] !== state.executed[key])) state.complete = false;
   state.executed = identity;
   state.assistantId = message.id;
@@ -166,6 +167,18 @@ async function requestDecision(llm, plan, opts, turn, signal) {
   const result = await decide(plan, { text, purpose, continuation, previous, messages,
     currentUserId: native?.id, precedingStage: evidence?.stage ?? null,
     historyPartial: (turn?.nativeTurn ?? 1) > (evidence ? 2 : 1) }, { llm, signal });
+  if (plan.ranking?.strategy === DOMAIN_BALANCED && !purpose) {
+    const userInput = native ?? user;
+    const domainText = text ?? userInput?.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
+    const domain = requestDomain(domainText, userInput?.content?.some(b => b.type === 'image' && !b.offloaded));
+    const verified = ['model', 'inherited'].includes(result.taskProfile?.source);
+    const unavailable = plan.decision?.type === 'model' && !verified;
+    const difficulty = result.group === 'primary' ? 0.7 : 0.35;
+    if (!result.taskProfile && !unavailable) {
+      result.taskProfile = normalizeTaskProfile({ source: 'heuristic', difficulty, domains: [{ id: domain, weight: 1, essential: true }] });
+    }
+    Object.assign(result, { domain, taskProfileVerified: verified, taskProfileUnavailable: unavailable });
+  }
   const affinity = result.source === 'inherited' && turn.toolProof && turn.complete ? turn.executed : evidence?.stage;
   if (turn && !purpose) {
     turn.previous = result;
@@ -214,15 +227,23 @@ function contextWindow(llm, candidate, prepared, images, opts) {
   return Math.max(0, Math.min(...known) - extraTokens);
 }
 
-async function prepareLedger(ctx, plan, decision, prior, opts, signal) {
+async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmarkCatalog) {
   const { llm } = ctx;
   const antigravity = ctx.get?.('antigravityRoutingCapabilities');
   const { images, requirements } = requestSurface(opts);
+  // One request ranks against a single imported snapshot even if a new file is
+  // published while provider discovery or preparation is still in flight.
+  const benchmarks = benchmarkCatalog?.snapshot?.() ?? benchmarkCatalog;
   const catalogs = new Map();
   const facts = new Map();
   const calls = new Map();
   const { temperature, maxTokens, stop } = opts;
-  const selected = selectedCandidateIds(plan, decision.group, decision.category);
+  const selection = { category: decision.category, domain: decision.domain, preferredCandidateId: prior?.candidateId,
+    preferredGroup: prior?.group, preferredCategory: plan.mode === 'custom_branches' ? prior?.category : null,
+    preferredPlanDigest: prior?.planDigest, taskProfile: decision.taskProfile, taskProfileVerified: decision.taskProfileVerified,
+    taskProfileUnavailable: decision.taskProfileUnavailable, restrictPrimary: decision.protected,
+    skipTaskProfile: opts.purpose != null && opts.purpose !== 'main' };
+  const selected = selectedCandidateIds(plan, decision.group, decision.category, selection);
   await Promise.all(plan.candidates.filter(c => selected.has(c.id)).map(async candidate => {
     const { id, provider, model, reasoningEffort } = candidate;
     facts.set(id, { available: false });
@@ -233,7 +254,10 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal) {
       if (!member) return;
       const config = { provider, model, reasoningEffort, temperature, maxTokens, stop };
       const prepared = await abortable(() => llm.prepareCall(config, signal), signal);
-      facts.set(id, { available: true,
+      const executionEffort = prepared.config.reasoningEffort ?? reasoningEffort ?? member.reasoning?.defaultEffort;
+      const benchmarkMatch = plan.ranking?.strategy === DOMAIN_BALANCED
+        ? benchmarks?.lookup(provider, model, executionEffort ?? '', candidate.aaModelId ?? '') : undefined;
+      facts.set(id, { available: true, benchmarkMatch,
         tools: provider === 'antigravity' ? antigravity?.tools : undefined,
         inputModalities: supportedModalities(member, prepared),
         contextWindow: contextWindow(llm, candidate, prepared, images, opts) });
@@ -244,8 +268,6 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal) {
       // invalid/removed route affects its own eligibility only.
     }
   }));
-  const selection = { category: decision.category, preferredCandidateId: prior?.candidateId,
-    preferredGroup: prior?.group, preferredCategory: plan.mode === 'custom_branches' ? prior?.category : null, preferredPlanDigest: prior?.planDigest };
   return { ledger: freezeCandidates(plan, decision.group, requirements, facts, selection), calls };
 }
 
@@ -271,7 +293,7 @@ function routeOf({ provider, model, reasoningEffort }) {
 
 // The registration owns Host retry policy. Each frozen candidate is dispatched
 // once; an adapter may have provider-internal retries outside the DSH protocol.
-async function* dispatch(ctx, opts, plan, turn, summary, signal) {
+async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalog) {
   if (!plan) { summary.status = 'missing_plan'; yield failure('PLAN_MISSING'); return; }
   signal.throwIfAborted();
   summary.planDigest = plan.digest;
@@ -285,7 +307,7 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal) {
     targetTurn: decision.assessmentEligible ? prior?.turn ?? null : null,
     inherited: decision.source === 'inherited', fallback: Boolean(decision.decisionFallback), singleGroup: decision.singleGroup };
   Object.assign(summary, { group: decision.group, source: decision.source, reasonCodes: decision.reasonCodes });
-  const { calls, ledger } = await prepareLedger(ctx, plan, decision, affinity, opts, signal);
+  const { calls, ledger } = await prepareLedger(ctx, plan, decision, affinity, opts, signal, benchmarkCatalog);
   summary.ledger = ledger.candidates.map(c => c.id);
   summary.exclusions = ledger.exclusions;
   summary.ranking = { ...ledger.ranking, positions: ledger.positions,
@@ -348,7 +370,7 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal) {
   yield failure('CANDIDATES_EXHAUSTED');
 }
 
-function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapter, resolveRetryPolicy }) {
+function createAdapter(ctx, { getPlan, record, benchmarkCatalog, deadlineMs = 600000 }, { LlmAdapter, resolveRetryPolicy }) {
   const active = turnTracker(ctx);
   return new class extends LlmAdapter {
     providerInfo(provider) { return { id: provider, name: 'DSH Router' }; }
@@ -376,7 +398,7 @@ function createAdapter(ctx, { getPlan, record, deadlineMs = 600000 }, { LlmAdapt
       let terminal;
       try {
         signal.throwIfAborted();
-        for await (const chunk of dispatch(ctx, opts, getPlan(), turn, summary, signal)) {
+        for await (const chunk of dispatch(ctx, opts, getPlan(), turn, summary, signal, benchmarkCatalog)) {
           if (chunk.type === 'finish') terminal = chunk;
           else yield chunk;
         }
