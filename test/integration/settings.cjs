@@ -9,12 +9,14 @@ const entry = 'dsh-router';
 const plan = {
   mode: 'smart_saving',
   candidates: [
-    { id: 'regular', provider: 'acceptance-models', model: 'regular', inputModalities: ['text'] },
+    { id: 'regular', provider: 'acceptance-models', model: 'regular', inputModalities: ['text'],
+      defaultInputPriceMicrosPerMillion: 100000, defaultOutputPriceMicrosPerMillion: 200000 },
     { id: 'primary', provider: 'acceptance-models', model: 'primary', quality: 100 },
   ],
   regular: ['regular'],
   primary: ['primary'],
   budgetMicros: 0,
+  ranking: { strategy: 'domain_balanced', qualityFloors: [{ id: 'frontiercode-aa-2.0', score: 25 }] },
 };
 
 module.exports = async function verifySettings(ctx, root, cold) {
@@ -38,6 +40,9 @@ module.exports = async function verifySettings(ctx, root, cold) {
     assert.deepEqual(view.value.plan.primary, plan.primary);
     assert.deepEqual(view.value.plan.candidates[0].inputModalities, ['text']);
     assert.equal(view.value.plan.budgetMicros, 0);
+    assert.equal(view.value.plan.candidates[0].defaultInputPriceMicrosPerMillion, 100000);
+    assert.equal(view.value.plan.candidates[0].defaultOutputPriceMicrosPerMillion, 200000);
+    assert.deepEqual(view.value.plan.ranking.qualityFloors, plan.ranking.qualityFloors);
   };
   const publish = (value, revision) => settings.mutate(entry, [{ op: 'set', path: ['plan'], value }], revision);
   const namespace = 'dshRouterBenchmarks';

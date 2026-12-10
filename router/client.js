@@ -308,7 +308,13 @@ window.__ModuleLoader__.load({
       cleared: ['Routing plan cleared.', '路由方案已清除。'],
       regular: ['Regular models', '常规模型'],
       primary: ['Primary models', '主力模型'],
-      groupHint: ['Add at least one model to each group. Models are tried in the displayed order by default.', '每组至少添加一个模型。默认按列表顺序尝试。'],
+      groupHint: ['Add at least one model to each group. The list order is used for Plan order and fallback.', '每组至少添加一个模型。列表顺序用于「方案顺序」及故障回退。'],
+      advanced: ['Advanced calibration and overrides', '高级校准与覆盖'],
+      advancedHint: ['Optional. Snapshot data and built-in thresholds are used unless overridden here.', '选填。未覆盖时使用快照数据和内置门槛。'],
+      savedDefaults: ['Saved default prices in microunits per million tokens (input / output). Blank overrides use these rates.', '已保存的默认费率（输入 / 输出，微单位/百万令牌）。覆盖值留空时使用这些费率。'],
+      missingEvidence: ['No snapshot or manual benchmark scores. Intelligent ranking may exclude candidates without scores.', '尚无快照或手填评测分数。智能选模可能排除缺少分数的候选。'],
+      unknown: ['Unknown', '未知'],
+      snapshotManage: ['Benchmark snapshot · import and status', '评测快照 · 导入与状态'],
       autoRanking: ['Automatic ranking strategy', '自动选模排序策略'],
       strategy_manual: ['Plan order', '方案顺序'],
       strategy_quality_first: ['Quality first', '质量优先'],
@@ -320,9 +326,6 @@ window.__ModuleLoader__.load({
       benchmarkThresholds: ['Benchmark thresholds by difficulty (JSON)', '按难度设置评测分数门槛（JSON）'],
       benchmarkThresholdsHint: ['Enter the minimum raw score for each difficulty. For example, [{"id":"frontiercode-aa-2.0","routine":20,"standard":30,"hard":40}]. Calibrate these scores against work in your project.', '为各难度档填写最低原始分。例如 [{"id":"frontiercode-aa-2.0","routine":20,"standard":30,"hard":40}]。请用项目实际任务校准这些分数。'],
       benchmarkThresholdsError: ['Enter up to 64 unique benchmark IDs. Each entry needs finite scores in routine ≤ standard ≤ hard order.', '请输入最多 64 个不同的评测 ID，每项须填写有限数字，且满足 routine ≤ standard ≤ hard。'],
-      qualityFloors: ['Minimum benchmark scores (JSON)', '最低评测分数（JSON）'],
-      qualityFloorsHint: ['An optional additional minimum can raise the threshold for all difficulties. For example, [{"id":"frontiercode-aa-2.0","score":25}].', '可选的额外最低分，可以提高所有难度档的门槛。例如 [{"id":"frontiercode-aa-2.0","score":25}]。'],
-      qualityFloorsError: ['Enter up to 64 unique benchmark IDs with finite numeric scores. Use only id and score for each entry.', '请输入最多 64 个不同的评测 ID 及其有限数字分数。每项只填写 id 和 score。'],
       benchmarkScales: ['Benchmark scoring ranges (JSON)', '评测分数范围（JSON）'],
       benchmarkScalesHint: ['Optional fixed scoring ranges shared by all candidates. Format: [{"id":"benchmark-id","minScore":0,"maxScore":200}]. Known percentage benchmarks use 0–100 by default. Enter a range for other benchmarks to use their scores.', '可选。为所有候选模型指定同一评测分数范围，例如 [{"id":"benchmark-id","minScore":0,"maxScore":200}]。已知百分制评测默认为 0–100。其他评测需填写分数范围才能用于比较。'],
       benchmarkScalesError: ['Enter up to 64 unique benchmark IDs. For each, minScore and maxScore must be finite, with maxScore greater than minScore and a finite difference.', '请输入最多 64 个不同的评测 ID。每项的 minScore 和 maxScore 必须为有限数字，最高分须大于最低分，且两者差值须为有限数字。'],
@@ -336,11 +339,9 @@ window.__ModuleLoader__.load({
       applyAaModelId: ['Check variant', '查询变体'],
       defaultEffort: ['Provider default', '供应商默认'],
       effortUnavailable: ['Saved effort unavailable', '已保存的推理强度不可用'],
-      reasoningHint: ['If a model exposes reasoning levels, each level appears as a separate candidate.', '模型公开推理档位时，每个档位作为独立候选显示。'],
       aaEvidence: ['Artificial Analysis snapshot', 'Artificial Analysis 快照'],
       snapshotChoose: ['Import snapshot JSON', '导入快照 JSON'],
       snapshotHint: ['Choose a converted AA router snapshot (schemaVersion: 1); see the routing guide in the README for conversion instructions. Import starts immediately and replaces the current snapshot. Maximum 32 MiB; your plan draft is retained.', '请选择转换后的 AA 路由快照（schemaVersion: 1）；转换方法见 README 中的路由指南。选择后将立即导入并替换当前快照。最大 32 MiB；方案草稿会保留。'],
-      snapshotRefresh: ['Refresh snapshot and candidate matches', '刷新快照状态与候选匹配'],
       snapshotLastKnown: ['Last known snapshot', '上次已知的快照'],
       snapshotChecking: ['Checking the current snapshot…', '正在查询当前快照…'],
       snapshotEmpty: ['No snapshot has been imported.', '尚未导入快照。'],
@@ -384,7 +385,7 @@ window.__ModuleLoader__.load({
       catalogPartial: ['Could not load models from', '以下供应商的模型加载失败'],
       retainedRules: ['This plan retains its published ranking or budget rules. Those rules may reorder or exclude models without a known rating or cost.', '此方案保留已配置的排序或预算规则。规则可能调整模型顺序，或排除评分、费用未知的模型。'],
       catalogEmpty: ['No models are available. Configure a provider in model settings, then refresh the list.', '没有可选模型。请先在模型设置中配置供应商，再刷新列表。'],
-      refresh: ['Refresh model list', '刷新模型列表'],
+      refresh: ['Refresh models and benchmark data', '刷新模型与评测数据'],
       choose: ['Select a model…', '选择模型…'],
       addModel: ['Add model', '添加模型'],
       missing: ['Model unavailable', '模型不可用'],
@@ -515,13 +516,13 @@ window.__ModuleLoader__.load({
     }
     const overridePriceFields = ['inputPriceMicrosPerMillion', 'outputPriceMicrosPerMillion'];
     const defaultPriceFields = ['defaultInputPriceMicrosPerMillion', 'defaultOutputPriceMicrosPerMillion'];
-    const priceFields = [...defaultPriceFields, ...overridePriceFields];
-    const candidateFields = ['aaModelId', 'benchmarks', ...priceFields];
+    // Saved defaults remain readable for compatibility; only one price pair is editable.
+    const candidateFields = ['aaModelId', 'benchmarks', ...overridePriceFields];
     const emptyRankingEdits = { candidates: {} };
     const benchmarkId = /^[a-z0-9][a-z0-9.-]{0,127}$/;
     const intelligenceIndexId = /^intelligence-index-v\d+(?:\.\d+)+$/;
     const domainTimingMetrics = new Set(['aa-benchmark-estimated', 'aa-benchmark-wall-clock']);
-    const benchmarkSettingKeys = ['benchmarkThresholds', 'qualityFloors', 'benchmarkScales'];
+    const benchmarkSettingKeys = ['benchmarkThresholds', 'benchmarkScales'];
 
     function hasValidTaskMeasurements(entry) {
       const { id, taskSeconds, timingMetric, taskCostMicros, inputTokensPerTask, outputTokensPerTask, turnsPerTask } = entry;
@@ -556,7 +557,6 @@ window.__ModuleLoader__.load({
       }
     }
     const benchmarkSettingValidation = {
-      qualityFloors: entry => Object.keys(entry).length === 2 && Number.isFinite(entry.score),
       benchmarkScales: entry => Object.keys(entry).length === 3 && hasValidScale(entry),
       benchmarkThresholds: entry => Object.keys(entry).length === 4
         && [entry.routine, entry.standard, entry.hard].every(Number.isFinite)
@@ -734,8 +734,16 @@ window.__ModuleLoader__.load({
           h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, JSON.stringify(snapshot.benchmarks, null, 2))) : null,
         h('p', { style: hintStyle }, t('aaOverrides')));
     }
+    function useOpenOnError(invalid) {
+      const disclosure = React.useRef(null);
+      React.useLayoutEffect(() => {
+        if (invalid && disclosure.current) disclosure.current.open = true;
+      }, [invalid]);
+      return disclosure;
+    }
     function CandidateEvidence({ t, candidate, catalog, catalogSettled, fields, edit, lookupBenchmark }) {
       const invalid = fields && Object.values(fields).some(field => field.error);
+      const disclosure = useOpenOnError(invalid);
       const [checkedAlias, setCheckedAlias] = React.useState(null);
       const storedVariant = candidate.aaModelId ?? '';
       const aliasEdit = fields?.aaModelId;
@@ -753,7 +761,7 @@ window.__ModuleLoader__.load({
         return h(DraftField, { key, label: t(key), value: field?.text ?? fallback,
           error: field?.error && t(field.error), onChange: text => edit(candidate.id, key, text), ...props });
       }
-      return h('details', { style: { borderBlockStart: '1px solid var(--dsw-alias-settings-card-stroke)', paddingBlockStart: 8 } },
+      return h('details', { ref: disclosure, style: { borderBlockStart: '1px solid var(--dsw-alias-settings-card-stroke)', paddingBlockStart: 8 } },
         h('summary', { style: { cursor: 'pointer', overflowWrap: 'anywhere' } }, routeLabel(candidate, catalog, t),
           invalid ? h('span', { style: alertStyle }, ` · ${t('evidenceInvalid')}`) : null,
           ['matched', 'missing', 'ambiguous'].includes(snapshot.status)
@@ -764,12 +772,13 @@ window.__ModuleLoader__.load({
             ? h('div', null, h(Button, { onClick: () => setCheckedAlias({ text: aliasEdit.text }) }, t('applyAaModelId'))) : null,
           h(SnapshotEvidence, { t, snapshot }),
           input('benchmarks', { multiline: true, rows: 4, spellCheck: false, hint: t('benchmarksHint') }),
-          h('div', { style: metricGrid }, defaultPriceFields.map(key => input(key, { inputMode: 'numeric' }))),
+          defaultPriceFields.some(key => candidate[key] !== undefined) ? h('p', { style: hintStyle },
+            `${t('savedDefaults')}: ${defaultPriceFields.map(key => candidate[key] ?? t('unknown')).join(' / ')}`) : null,
           h('div', { style: metricGrid }, overridePriceFields.map(key => input(key, { inputMode: 'numeric' }))),
           candidate.quoteMicros === undefined ? null : h('p', { style: hintStyle }, `${t('fixedQuote')} ${candidate.quoteMicros}`)));
     }
     const metricGrid = { ...stack, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 11rem), 1fr))' };
-    function RankingFields({ t, plan, original, catalog, catalogSettled, rankingEdits, changeStrategy, editBenchmarkSetting, editCandidate, decisionControls, lookupBenchmark }) {
+    function RankingFields({ t, plan, original, catalog, catalogSettled, rankingEdits, changeStrategy, editBenchmarkSetting, editCandidate, decisionControls, lookupBenchmark, snapshotImport }) {
       const strategy = plan.ranking?.strategy ?? 'manual';
       const domainBalanced = strategy === 'domain_balanced';
       const strategies = new Set(['manual', 'domain_balanced', original?.strategy, strategy]);
@@ -777,27 +786,36 @@ window.__ModuleLoader__.load({
       const candidates = activeCandidates(plan).filter(candidate => candidate.id !== plan.ranking?.anchor
         || plan.regular.includes(candidate.id) || plan.primary.includes(candidate.id) || rankingEdits.candidates.has(candidate.id));
       const { benchmarkSettings, benchmarkSettingsDirty } = rankingEdits;
+      const disclosure = useOpenOnError(rankingEdits.invalid);
+      const hasManualScores = candidates.some(candidate => {
+        const edit = rankingEdits.candidates.get(candidate.id)?.benchmarks;
+        return (edit ? edit.value : candidate.benchmarks)?.length > 0;
+      });
       return h('div', { style: { ...card, ...stack } },
         h(Select, { label: t('autoRanking'), value: strategy, onChange: changeStrategy },
           [...strategies].map(value => option(value, t(`strategy_${value}`)))),
         decisionControls,
         !domainBalanced && (rankingEdits.candidates.size || benchmarkSettingsDirty)
           ? h('p', { style: hintStyle }, t('pendingDomainEdits')) : null,
-        domainBalanced ? h(React.Fragment, null,
-          h('p', { style: hintStyle }, t('domainHint')),
-          benchmarkSettingKeys.map(key => h(DraftField, {
+        domainBalanced ? h('p', { style: hintStyle }, t('domainHint')) : null,
+        h(SnapshotImport, { ...snapshotImport, t, warnMissing: domainBalanced && !hasManualScores }),
+        domainBalanced || rankingEdits.candidates.size ? h('details', { ref: disclosure },
+          h('summary', { style: { cursor: 'pointer' } }, t('advanced'),
+            rankingEdits.invalid ? ` · ${t('evidenceInvalid')}` : null),
+          h('div', { style: { ...stack, marginBlockStart: 12 } },
+          h('p', { style: hintStyle }, t('advancedHint')),
+          domainBalanced ? benchmarkSettingKeys.map(key => h(DraftField, {
             key, label: t(key), value: benchmarkSettings[key].text, multiline: true, rows: 3, spellCheck: false,
             hint: t(key + 'Hint'), error: benchmarkSettings[key].error && t(benchmarkSettings[key].error),
             onChange: text => editBenchmarkSetting(key, text),
-          }))) : null,
-        domainBalanced || rankingEdits.candidates.size ? h(React.Fragment, null,
+          })) : null,
           h('strong', null, t('evidence')),
           h('p', { style: hintStyle }, t(candidates.length ? 'evidenceHint' : 'noEvidenceCandidates')),
           candidates.length ? h(React.Fragment, null,
             h('p', { style: hintStyle }, t('benchmarkCoverage')),
             h('p', { style: hintStyle }, t('priceHint'))) : null,
           candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, catalog, catalogSettled,
-            fields: rankingEdits.candidates.get(candidate.id), edit: editCandidate, lookupBenchmark }))) : null);
+            fields: rankingEdits.candidates.get(candidate.id), edit: editCandidate, lookupBenchmark })))) : null);
     }
     function PlanFields({ t, plan, change, catalog, ranking }) {
       const routes = catalogRoutes(catalog.groups);
@@ -827,7 +845,6 @@ window.__ModuleLoader__.load({
         decisionValue ? h('p', { style: hintStyle }, t('decisionPrivacy')) : null);
       return h(React.Fragment, null,
         h('p', { style: hintStyle }, t('groupHint')),
-        h('p', { style: hintStyle }, t('reasoningHint')),
         retainedRules ? h('p', { style: alertStyle }, t('retainedRules')) : null,
         ...['regular', 'primary'].map(field => h(Group, {
           key: field, t, field, plan, change, groups: catalog.groups, catalog: routes, canSelect: catalog.status === 'ready',
@@ -894,14 +911,13 @@ window.__ModuleLoader__.load({
       if (code === 'dsh-router/snapshot-too-large') return 'snapshotTooLarge';
       return 'snapshotUnavailable';
     }
-    function SnapshotImport({ t, mirror, writable, getStatus, importSnapshot, benchmarkCache }) {
+    function SnapshotImport({ t, mirror, writable, getStatus, importSnapshot, benchmarkCache, warnMissing }) {
       const [status, setStatus] = React.useState({ value: null, loading: true, error: null });
       const [notice, setNotice] = React.useState(null);
       const [importing, setImporting] = React.useState(false);
       const revision = useSnapshot(benchmarkCache);
       const request = React.useRef(null);
       const inFlight = React.useRef(false);
-      const titleId = React.useId();
       const inputId = React.useId();
       const hintId = React.useId();
       const statusId = React.useId();
@@ -974,21 +990,22 @@ window.__ModuleLoader__.load({
       const current = status.value;
       const currentText = !current ? null : current.status === 'empty' ? t('snapshotEmpty')
         : `${t(status.error ? 'snapshotLastKnown' : 'snapshotAvailable')} · ${t('snapshotModelCount')}: ${current.modelCount} · ${t('aaSnapshotDate')}: ${current.capturedAt}`;
-      return h('section', { 'aria-labelledby': titleId, style: { ...card, ...stack } },
-        h('h3', { id: titleId, style: { margin: 0, fontSize: '1rem', fontWeight: 500 } }, t('aaEvidence')),
-        h('p', { id: hintId, style: hintStyle }, t('snapshotHint')),
-        h('label', { htmlFor: inputId }, t('snapshotChoose')),
-        h('input', { id: inputId, type: 'file', accept: 'application/json,.json', onChange: selectFile,
-          onClick: event => { if (inFlight.current) event.preventDefault(); }, disabled: !writable,
-          'aria-disabled': importing || undefined, 'aria-describedby': `${hintId} ${statusId} ${noticeId}`,
-          style: { ...inputStyle, ...(!writable || importing ? { opacity: 0.55 } : {}) } }),
-        h('div', null, h(Button, { onClick: () => benchmarkCache.invalidate(), disabled: importing }, t('snapshotRefresh'))),
+      return h('div', { style: { display: 'grid', gap: 4 } },
+        h('details', null,
+          h('summary', { style: { cursor: 'pointer' } }, t('snapshotManage')),
+          h('div', { style: { ...stack, marginBlockStart: 8 } },
+            h('p', { id: hintId, style: hintStyle }, t('snapshotHint')),
+            h('label', { htmlFor: inputId }, t('snapshotChoose')),
+            h('input', { id: inputId, type: 'file', accept: 'application/json,.json', onChange: selectFile,
+              onClick: event => { if (inFlight.current) event.preventDefault(); }, disabled: !writable,
+              'aria-disabled': importing || undefined, 'aria-describedby': `${hintId} ${statusId} ${noticeId}`,
+              style: { ...inputStyle, ...(!writable || importing ? { opacity: 0.55 } : {}) } }))),
         h('p', { id: statusId, role: 'status', style: hintStyle }, currentText,
           status.loading ? `${currentText ? ' · ' : ''}${t('snapshotChecking')}` : null),
-        h('p', { role: 'alert', style: alertStyle }, status.error ? t(status.error) : null),
-        h('div', { id: noticeId },
-          h('p', { role: 'status', style: hintStyle }, notice && !failed ? t(notice) : null),
-          h('p', { role: 'alert', style: alertStyle }, failed ? t(notice) : null)));
+        status.error ? h('p', { role: 'alert', style: alertStyle }, t(status.error)) : null,
+        warnMissing && current?.status === 'empty' && !status.loading && !status.error
+          ? h('p', { style: alertStyle }, t('missingEvidence')) : null,
+        h('div', { id: noticeId, role: failed ? 'alert' : 'status', style: failed ? alertStyle : hintStyle }, notice && t(notice)));
     }
     function RouterSettings({ t, mirror, mutate, describe, loadCatalog, benchmarkCache, getSnapshotStatus, importSnapshot }) {
       const snapshot = useSnapshot(mirror);
@@ -999,6 +1016,7 @@ window.__ModuleLoader__.load({
       const ready = current && isPlan(published) && Number.isSafeInteger(current.revision);
       const writable = snapshot.view?.writable === true;
       const catalog = useCatalog(loadCatalog);
+      const snapshotImportProps = { mirror, writable, getStatus: getSnapshotStatus, importSnapshot, benchmarkCache };
       const [draft, setDraft] = React.useState(null);
       const [notice, setNotice] = React.useState(null);
       const [busy, setBusy] = React.useState(null);
@@ -1096,7 +1114,10 @@ window.__ModuleLoader__.load({
             t(snapshot.error ? 'loadFailed' : snapshot.view ? 'unavailable' : 'loading')),
           (snapshot.error || snapshot.view) && !stale ? h('div', null, h(Button, { onClick: reload, disabled: Boolean(busy) }, t('retry'))) : null) : null,
         ready && !writable ? h('p', { role: 'status', style: hintStyle }, t('readOnly')) : null,
-        ready ? h(SnapshotImport, { t, mirror, writable, getStatus: getSnapshotStatus, importSnapshot, benchmarkCache }) : null,
+        ready ? h('div', { style: rowStyle },
+          h(Button, { onClick: () => { catalog.refresh(); benchmarkCache.invalidate(); }, disabled: catalog.status === 'loading' }, t('refresh')),
+          catalogMessage ? h('p', { role: catalog.status === 'error' ? 'alert' : 'status', style: hintStyle },
+            t(catalogMessage), catalogMessage === 'catalogPartial' ? ` · ${catalog.failures.map(provider => provider.name).join(' / ')}` : null) : null) : null,
         ready && plan === null && !draft ? h('div', { style: stack },
           h('p', { style: hintStyle }, t('noPlan')),
           writable ? h('div', null, h(Button, { primary: true, onClick: () => change(emptyPlan()) }, t('create'))) : null) : null,
@@ -1106,15 +1127,11 @@ window.__ModuleLoader__.load({
             h(Button, { onClick: () => change(null) }, t('clear'))) : null) : null,
         (!legacy && (ready && plan || draft)) ? h('form', { style: stack, onSubmit: publish, noValidate: true, 'aria-busy': busy === 'publishing' },
           plan === null ? h('p', { role: 'status', style: alertStyle }, t('clearWarning'))
-            : h(React.Fragment, null,
-              h('div', { style: rowStyle },
-                h(Button, { onClick: catalog.refresh, disabled: catalog.status === 'loading' }, t('refresh')),
-                catalogMessage ? h('p', { role: catalog.status === 'error' ? 'alert' : 'status', style: hintStyle },
-                  t(catalogMessage), catalogMessage === 'catalogPartial' ? ` · ${catalog.failures.map(provider => provider.name).join(' / ')}` : null) : null),
-              h('fieldset', { disabled: !ready || !writable || Boolean(busy), style: { ...stack, margin: 0, padding: 0, border: 0, minInlineSize: 0 } },
-                h(PlanFields, { t, plan, change, catalog,
-                  ranking: { original: (draft ? draft.base : published)?.ranking, rankingEdits, changeStrategy, editBenchmarkSetting, editCandidate, lookupBenchmark },
-                }))),
+            : h('fieldset', { disabled: !ready || !writable || Boolean(busy), style: { ...stack, margin: 0, padding: 0, border: 0, minInlineSize: 0 } },
+              h(PlanFields, { t, plan, change, catalog,
+                ranking: { original: (draft ? draft.base : published)?.ranking, rankingEdits, changeStrategy, editBenchmarkSetting,
+                  editCandidate, lookupBenchmark, snapshotImport: snapshotImportProps },
+              })),
           stale ? h('p', { role: 'alert', style: alertStyle }, t('conflict')) : null,
           rankingEdits.invalid ? h('p', { role: 'status', style: alertStyle }, t('rankingInvalid')) : null,
           draft ? h('div', { style: rowStyle },
@@ -1127,7 +1144,8 @@ window.__ModuleLoader__.load({
           ? h('p', { role: 'status', style: hintStyle }, t(notice.kind)) : null,
         notice && !['published', 'cleared'].includes(notice.kind) && (notice.kind !== 'conflict' || notice.message)
           ? h('p', { role: 'alert', style: alertStyle }, notice.kind === 'invalid' ? notice.message
-            : [t(notice.kind === 'conflict' ? 'loadFailed' : notice.kind), notice.message].filter(Boolean).join(' ')) : null);
+            : [t(notice.kind === 'conflict' ? 'loadFailed' : notice.kind), notice.message].filter(Boolean).join(' ')) : null,
+        ready && (legacy || !plan) ? h(SnapshotImport, { ...snapshotImportProps, t }) : null);
     }
     function mergeNamespace(mirror, namespace) {
       const current = findNamespace(mirror.getSnapshot().view);
