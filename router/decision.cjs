@@ -2,6 +2,7 @@
 const { classify } = require('./classify.cjs');
 const { STRATEGY: DOMAIN_BALANCED, TASK_DOMAINS, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 const { projectDecision } = require('./decision-context.cjs');
+const { benchmarkGuidance } = require('./benchmark-guidance.cjs');
 const { MAX_BYTES, onlyKeys, probability, normalizeDecision, parseStrict, extensionCall } = require('./extension.cjs');
 
 const MODEL_PROMPT = [
@@ -11,12 +12,15 @@ const MODEL_PROMPT = [
   'Use numbers in [0,1] or null when unknown. 0 competence indicates a failed essential goal, 0.5 partial progress, 1 fulfilled. Give null historical judgments without a complete preceding_stage.',
 ].join(' ');
 const PROFILE_PROMPT = [
-  'Include domains, an array of 1 to 6 objects. Each object has an id from the supplied task_profile_domains, a positive relative weight at most 100, essential (boolean), tier (routine, standard, or hard), and a numeric requiredCapability from 0 to 100.',
-  'Set tier per domain. Routine uses established steps, standard requires applied reasoning, and hard requires expert work, unfamiliar constraints, or demanding verification.',
-  'Set requiredCapability to the lowest capability in that domain likely to satisfy the current request and its constraints. Use the fixed capability scale, independent of candidate scores and success probabilities.',
-  'Use these approximate capability anchors: 0–10 for greetings, acknowledgments, or equally trivial replies; 15–30 for straightforward explanations, bounded edits, or routine transformations; 35–55 for applied multi-step reasoning or debugging with verification; 60–80 for difficult diagnosis across components or expert synthesis; reserve 85+ for exceptional expert work with demanding verification or serious consequences.',
-  'For example, a standalone “你好” needs only general, weight 1, essential true, tier routine, requiredCapability 10. Calibrate each domain separately from the work it contributes, and use prior conversation only where it constrains the current request.',
-  'Assign weights by contribution to task quality. Mark at least one domain essential, and mark each domain without which the main deliverable fails.',
+  'Include domains, an array of 1 to 6 objects. Each object has an id from task_profile_domains, a positive relative weight at most 100, essential (boolean), tier (routine, standard, or hard), and benchmarkMinimums: an array of {"id":"benchmark-id","score":number}.',
+  'Set tier per domain. Routine uses established steps, standard requires applied reasoning, and hard requires expert work, unfamiliar constraints, or demanding verification. Use the domain’s task_examples from simpler to more demanding as qualitative anchors. Tier describes the task, independent of benchmark score units.',
+  'For each listed benchmark in that domain, use benchmark_guidance to estimate the lowest raw score adequate for the requested work. Where it measures a narrower skill, account for that scope. Include a separate score for each relevant allowed benchmark, so the router can choose one with evidence.',
+  'Use the measure and unit of each benchmark. A percentage can represent accuracy, rubric credit, or all-pass rate. Elo is a relative rating on its own benchmark. Composite points summarize a suite. Never transfer a raw threshold between different benchmarks.',
+  'The router applies published configured_minimums for the chosen tier and raises the result to quality_floor where needed. Give your own estimate for each benchmark without trying to offset those constraints.',
+  'The optional reference values min, p10, p50, p90 and max describe scores in the full dated snapshot. They locate low, typical and high observed scores on that benchmark only. They are neither task-success probabilities nor validated thresholds. Do not pick a percentile mechanically, tune the threshold to the candidate pool, or infer a missing score.',
+  'For long documents, distinguish finding one explicit fact, synthesizing material across documents, and reconciling conflicting evidence with precise source checks. On GDP.pdf, consider how many interdependent requirements a model must satisfy for all-pass. Estimate the lowest defensible raw score for the work, using the evidence about the task and the benchmark together.',
+  'For a greeting, use only general with routine tier and a low composite score, such as 10 on the 0–100 Intelligence Index. If no raw score can be responsibly estimated for a domain, omit benchmarkMinimums and give a legacy requiredCapability from 0 to 100 instead. Use prior conversation only where it constrains the current request.',
+  'Assign weights by contribution to task quality. Mark at least one domain essential, and mark each domain without which the main deliverable fails. Choose overlapping domains only if they cover distinct requirements of the task.',
   'Judge the work requested by the user, including deliverables and constraints. Use general alone only if no specific domain applies.',
 ].join(' ');
 
@@ -46,13 +50,15 @@ function base(plan, request) {
   };
 }
 
-function reduceModel(plan, config, answer, preceding) {
+function reduceModel(plan, config, answer, { preceding_stage: preceding, benchmark_guidance: guidance }) {
   const profiled = plan.ranking?.strategy === DOMAIN_BALANCED;
   const keys = ['category', 'pSimple', 'competence', 'applicability'];
   if (profiled) keys.push('difficulty', 'domains');
   if (!onlyKeys(answer, keys)) outputError();
   const taskProfile = profiled ? normalizeTaskProfile({ difficulty: answer.difficulty, domains: answer.domains, source: 'model' }) : null;
-  if (profiled && (!taskProfile || taskProfile.domains.some(domain => domain.requiredCapability === undefined))) outputError();
+  if (profiled && (!taskProfile || taskProfile.domains.some(domain => domain.benchmarkMinimums
+    ? domain.benchmarkMinimums.some(({ id }) => !guidance.domains[domain.id].includes(id))
+    : domain.requiredCapability === undefined))) outputError();
   const category = ['fixed_model', 'free_first'].includes(plan.mode) ? null : scopeOf(plan, answer);
   if (category === null && Object.hasOwn(answer, 'category')) outputError();
   const singleGroup = !selectedScope(plan, category).primary.length;
@@ -97,12 +103,13 @@ function bounded(signal, run) {
   });
 }
 async function modelCall(llm, config, payload, signal) {
-  const request = { provider:config.provider, model:config.model, maxTokens:512 };
+  const profiled = Object.hasOwn(payload, 'task_profile_domains');
+  const request = { provider:config.provider, model:config.model, maxTokens:profiled ? 1536 : 512 };
   const advertised = await bounded(signal, () => llm.listModels(request.provider));
   if (!advertised.some(entry => entry.provider === request.provider && entry.id === request.model)) unavailable();
   const prepared = await bounded(signal, () => llm.prepareCall(request, signal));
   if (prepared.config.provider !== request.provider || prepared.config.model !== request.model) unavailable();
-  const profilePrompt = Object.hasOwn(payload, 'task_profile_domains') ? ` ${PROFILE_PROMPT}` : '';
+  const profilePrompt = profiled ? ` ${PROFILE_PROMPT}` : '';
   const options = { ...prepared.config, system:MODEL_PROMPT + profilePrompt, tools:[], signal,
     messages:[{ role:'user', content:[{ type:'text', text:JSON.stringify(payload) }] }],
   };
@@ -132,7 +139,7 @@ async function modelCall(llm, config, payload, signal) {
   }
 }
 
-async function decide(plan, request, { llm, signal, fetchImpl } = {}) {
+async function decide(plan, request, { llm, signal, fetchImpl, benchmarkCatalog } = {}) {
   signal?.throwIfAborted();
   const config = normalizeDecision(plan.decision);
   const local = { ...base(plan, request), method: config.type, threshold: null };
@@ -154,11 +161,14 @@ async function decide(plan, request, { llm, signal, fetchImpl } = {}) {
   const timer = setTimeout(() => deadline.abort(new Error('decision_timeout')), config.timeoutMs);
   const child = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   try {
-    const body = projectDecision(plan, request);
-    if (classifyProfile) body.task_profile_domains = TASK_DOMAINS;
+    const guidance = classifyProfile && {
+      task_profile_domains: TASK_DOMAINS,
+      benchmark_guidance: benchmarkGuidance(plan, benchmarkCatalog),
+    };
+    const body = projectDecision(plan, request, guidance || undefined);
     const result = await bounded(child, () => config.type === 'model' ? modelCall(llm, config, body, child) : extensionCall(config.endpoint, body, child, fetchImpl));
     child.throwIfAborted();
-    const decision = config.type === 'model' ? reduceModel(plan, config, result, body.preceding_stage) : reduceExtension(plan, result, body.preceding_stage);
+    const decision = config.type === 'model' ? reduceModel(plan, config, result, body) : reduceExtension(plan, result, body.preceding_stage);
     return { ...decision, method: config.type, threshold: config.type === 'model' && !decision.singleGroup && decision.pSimple !== null ? config.simpleThreshold : null };
   } catch (error) {
     signal?.throwIfAborted();

@@ -15,6 +15,7 @@ const PERCENT_BOARDS = new Set([
   'frontiercode-aa-2.0', 'livecodebench', 'aa-analystagent', 'ifbench', 'mmlu-pro',
 ]);
 const DOMAIN_TEXT_LIMIT = 12000;
+const MAX_BENCHMARK_MINIMUMS = 8;
 
 // Domain priority applies only when the latest user message supplies a signal.
 // Keep one exact leaderboard/edition per comparison; never blend raw scales.
@@ -30,7 +31,7 @@ const DOMAINS = [
   ['math', /数学|代数|几何|微积分|概率论|数论|方程|勾股定理|求导|求积分|\b(?:mathematics|math|algebra|geometry|calculus|number theory|equations?|aime)\b/u, ['aime-2025', 'math-500']],
   ['coding', /编程|代码|脚本|重构|软件|单元测试|(?:修改|修复|实现).{0,12}(?:bug|接口|功能|模块|页面|路由)|\b(?:code|coding|programming|repository|repo|debug|refactor|python|javascript|typescript)\b|\b[\w-]+\.(?:cjs|mjs|tsx?|jsx?|py|rs|go|java)\b/u, ['frontiercode-aa-2.0', 'livecodebench']],
   ['professional', /数据分析|商业分析|财务|财报|市场分析|电子表格|幻灯片|\b(?:spreadsheet|financial (?:analysis|report)|business analysis|data analysis|presentation)\b/u, ['aa-analystagent', 'aa-briefcase-v1.1', 'gdpval-aa-v2.1']],
-  ['long_document', /长文档|长文本|跨文档|\b(?:long (?:text|document)|across (?:the )?documents)\b/u, ['aa-lcr-v1.1']],
+  ['long_document', /长文档|长文本|跨文档|\b(?:long (?:text|document)|across (?:the )?documents)\b/u, ['aa-lcr-v1.1', 'gdp-pdf']],
   ['instruction', /写作|改写|翻译|润色|文案|严格格式|\b(?:translate|rewrite|copywriting|proofread|strict format)\b/u, ['ifbench']],
   ['knowledge', /学术问答|知识问答|百科|\b(?:trivia|general knowledge|academic question)\b/u, ['aa-omniscience-v1.1', 'mmlu-pro']],
 ];
@@ -51,6 +52,28 @@ function requestDomain(text, hasImage) {
 
 function domainId(value) { return DOMAIN_IDS.has(value) ? value : 'general'; }
 
+function domainBenchmarks(id) {
+  return id === 'general' ? [GENERAL] : LEADERBOARDS.get(id) ?? [];
+}
+
+function normalizeBenchmarkMinimums(domain, minimums) {
+  if (!Array.isArray(minimums) || !minimums.length || minimums.length > MAX_BENCHMARK_MINIMUMS) return null;
+  const seen = new Set();
+  const allowed = domainBenchmarks(domain);
+  const result = [];
+  for (const entry of minimums) {
+    if (!entry || Object.keys(entry).length !== 2 || !Object.hasOwn(entry, 'id') || !Object.hasOwn(entry, 'score')) return null;
+    const { id, score } = entry;
+    if (typeof id !== 'string' || !BENCHMARK_ID.test(id) || seen.has(id) || !Number.isFinite(score) ||
+        !(allowed.includes(id) || (domain === 'general' && INTELLIGENCE_INDEX_ID.test(id))) ||
+        ((PERCENT_BOARDS.has(id) || id === GENERAL) && (score < 0 || score > 100)) ||
+        (id === 'aa-omniscience-v1.1' && (score < -100 || score > 100))) return null;
+    seen.add(id);
+    result.push({ id, score });
+  }
+  return result;
+}
+
 function legacyTier(difficulty) {
   return difficulty < 0.4 ? 'routine' : difficulty < 0.75 ? 'standard' : 'hard';
 }
@@ -67,7 +90,7 @@ function normalizeTaskProfile(profile, fallbackDomain, fallbackDifficulty = 0.5)
   let totalWeight = 0;
   for (const item of profile.domains) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
-        !Object.keys(item).every(key => ['id', 'weight', 'essential', 'tier', 'requiredCapability'].includes(key)) ||
+        !Object.keys(item).every(key => ['id', 'weight', 'essential', 'tier', 'requiredCapability', 'benchmarkMinimums'].includes(key)) ||
         !['id', 'weight', 'essential'].every(key => Object.hasOwn(item, key)) ||
         !DOMAIN_IDS.has(item.id) || seen.has(item.id) || !Number.isFinite(item.weight) ||
         item.weight <= 0 || item.weight > 100 || typeof item.essential !== 'boolean') return null;
@@ -76,9 +99,11 @@ function normalizeTaskProfile(profile, fallbackDomain, fallbackDifficulty = 0.5)
     const requiredCapability = item.requiredCapability;
     if (Object.hasOwn(item, 'requiredCapability') &&
         (!Number.isFinite(requiredCapability) || requiredCapability < 0 || requiredCapability > 100)) return null;
+    const benchmarkMinimums = Object.hasOwn(item, 'benchmarkMinimums') ? normalizeBenchmarkMinimums(item.id, item.benchmarkMinimums) : undefined;
+    if (benchmarkMinimums === null) return null;
     seen.add(item.id);
     domains.push({ id: item.id, weight: item.weight, essential: item.essential, tier,
-      ...(requiredCapability !== undefined && { requiredCapability }) });
+      ...(requiredCapability !== undefined && { requiredCapability }), ...(benchmarkMinimums && { benchmarkMinimums }) });
     totalWeight += item.weight;
   }
   if (!domains.some(item => item.essential) || (seen.has('general') && domains.length !== 1)) return null;
@@ -210,18 +235,27 @@ function chooseBoard(rows, ids, scales, floors, thresholds, domain) {
   const pinned = withFloors.length ? withFloors : calibrated;
   let selected;
   let mostCovered = 0;
-  for (const id of pinned.length ? pinned : ids) {
+  const modelMinimums = new Map(domain.benchmarkMinimums?.map(({ id, score }) => [id, score]));
+  const boards = pinned.length ? pinned : modelMinimums.size ? ids.filter(id => modelMinimums.has(id)) : ids;
+  for (const id of boards) {
     const measurements = rows.flatMap(row => {
       const score = row.benchmarks.get(id)?.score;
       return score === undefined ? [] : [score];
     });
-    const needsFixedScale = domain.requiredCapability !== undefined && !thresholds.has(id) && !floors.has(id);
+    const modelMinimum = modelMinimums.get(id);
+    const configured = thresholds.get(id);
+    const floor = floors.get(id);
+    const needsFixedScale = domain.requiredCapability !== undefined && modelMinimum === undefined && !configured && floor === undefined;
     let scale = scales.get(id);
     if (!scale && PERCENT_BOARDS.has(id)) scale = { minScore: 0, maxScore: 100 };
-    // The AA Index uses signed points. The reference range maps the model's
-    // requirement without discarding real scores outside the range.
+    if (!scale && modelMinimum !== undefined && id === 'aa-omniscience-v1.1') scale = { minScore: -100, maxScore: 100 };
+    // Retain signed points from historical editions outside the reference range.
     if (!scale && INTELLIGENCE_INDEX_ID.test(id)) scale = { minScore: 0, maxScore: 100, reference: true };
-    if (!scale && !needsFixedScale) scale = observedScale(measurements, thresholds.get(id), floors.get(id));
+    if (!scale && !needsFixedScale) {
+      const activeMinimum = configured ? undefined : modelMinimum;
+      const observedFloor = floor === undefined ? activeMinimum : Math.max(floor, activeMinimum ?? floor);
+      scale = observedScale(measurements, configured, observedFloor);
+    }
     if (!scale) continue;
     const coverage = measurements.filter(score => capabilityFor({ score }, scale) !== undefined).length;
     if (coverage <= mostCovered) continue;
@@ -236,11 +270,18 @@ function thresholdFor(board, domain, floors, thresholds) {
   if (!board) return undefined;
   let score = thresholds.get(board.id)?.[domain.tier];
   let source = 'configured';
-  if (score === undefined && domain.requiredCapability !== undefined && !board.scale.observed) {
-    const { minScore, maxScore } = board.scale;
-    score = minScore === 0 && maxScore === 100 ? domain.requiredCapability
-      : minScore + (maxScore - minScore) * (domain.requiredCapability / 100);
-    source = 'model';
+  if (score === undefined) {
+    const benchmarkMinimum = domain.benchmarkMinimums?.find(item => item.id === board.id);
+    if (benchmarkMinimum) {
+      score = benchmarkMinimum.score;
+      source = 'model-benchmark';
+    } else if (domain.requiredCapability !== undefined && !board.scale.observed && !domain.benchmarkMinimums &&
+        !(domain.id === 'long_document' && board.id === 'gdp-pdf')) {
+      const { minScore, maxScore } = board.scale;
+      score = minScore === 0 && maxScore === 100 ? domain.requiredCapability
+        : minScore + (maxScore - minScore) * (domain.requiredCapability / 100);
+      source = 'model';
+    }
   }
   const hardFloor = floors.get(board.id);
   if (hardFloor !== undefined && (score === undefined || hardFloor > score)) {
@@ -304,10 +345,17 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
   const thresholds = new Map(ranking.benchmarkThresholds?.map(entry => [entry.id, entry]));
   const scales = new Map(ranking.benchmarkScales?.map(entry => [entry.id, entry]));
   const domains = taskProfile.domains.map(item => {
-    const ids = item.id === 'general' ? indexBoards(rows, floors, thresholds, scales) : LEADERBOARDS.get(item.id);
+    let ids = item.id === 'general' ? indexBoards(rows, floors, thresholds, scales) : domainBenchmarks(item.id);
+    if (item.id === 'long_document' && !item.benchmarkMinimums && !floors.has('gdp-pdf') && !thresholds.has('gdp-pdf')) {
+      // A legacy capability number cannot be interpreted as a GDP.pdf all-pass rate.
+      ids = ids.filter(id => id !== 'gdp-pdf');
+    }
     const board = chooseBoard(rows, ids, scales, floors, thresholds, item);
     return { ...item, board, threshold: thresholdFor(board, item, floors, thresholds), ids };
   });
+  const appliedMinimums = domains.flatMap(({ id: domain, board, threshold }) => threshold
+    ? [{ domain, benchmarkId: board.id, threshold: threshold.score, thresholdSource: threshold.source }]
+    : []);
   const hasApplicableFloor = domains.some(item => item.ids.some(id => floors.has(id) || thresholds.has(id)));
   if (allowPublishedFallback && domains.every(item => !item.board) && !hasApplicableFloor) {
     for (const row of rows) row.metrics = { quality: null, reasonCodes: ['benchmark_unavailable', 'published_order'] };
@@ -323,7 +371,7 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
       admitted.push(row);
     }
   }
-  if (!admitted.length) return { rows: admitted, exclusions };
+  if (!admitted.length) return { rows: admitted, exclusions, appliedMinimums };
 
   const workloads = domains.slice().sort((a, b) => b.weight - a.weight).map(item => item.board.id);
   const hasThreshold = domains.some(domain => domain.threshold !== undefined);
@@ -349,7 +397,8 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
   admitted.sort((a, b) => (timing ? a.metrics.estimatedTaskSeconds - b.metrics.estimatedTaskSeconds : 0)
     || (costSource ? diffCost(a.estimatedTaskCost, b.estimatedTaskCost) : 0)
     || b.assessment.geometric - a.assessment.geometric);
-  return { rows: admitted, exclusions };
+  return { rows: admitted, exclusions, appliedMinimums };
 }
 
-module.exports = { STRATEGY, TASK_DOMAINS, requestDomain, domainId, normalizeTaskProfile, benchmarkFacts, normalizeBenchmarkPolicy, rankByBenchmarks };
+module.exports = { STRATEGY, TASK_DOMAINS, domainBenchmarks, INTELLIGENCE_INDEX_ID, MAX_BENCHMARK_MINIMUMS, requestDomain, domainId,
+  normalizeTaskProfile, benchmarkFacts, normalizeBenchmarkPolicy, rankByBenchmarks };

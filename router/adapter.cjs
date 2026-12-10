@@ -154,7 +154,7 @@ function historicalInput(turn, opts, plan) {
   return { stage: prior, messages: accepted };
 }
 
-async function requestDecision(llm, plan, opts, turn, signal) {
+async function requestDecision(llm, plan, opts, turn, signal, benchmarkCatalog) {
   const purpose = opts.purpose === 'main' ? undefined : opts.purpose;
   const user = opts.messages.findLast(m => m.role === 'user' && m.source?.kind === 'user');
   const current = !purpose && turn?.userId && user?.id === turn.userId ? user : undefined;
@@ -166,7 +166,7 @@ async function requestDecision(llm, plan, opts, turn, signal) {
   const previous = continuation && !turn.toolProof ? undefined : turn?.previous;
   const result = await decide(plan, { text, purpose, continuation, previous, messages,
     currentUserId: native?.id, precedingStage: evidence?.stage ?? null,
-    historyPartial: (turn?.nativeTurn ?? 1) > (evidence ? 2 : 1) }, { llm, signal });
+    historyPartial: (turn?.nativeTurn ?? 1) > (evidence ? 2 : 1) }, { llm, signal, benchmarkCatalog });
   if (plan.ranking?.strategy === DOMAIN_BALANCED && !purpose) {
     const userInput = native ?? user;
     const domainText = text ?? userInput?.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
@@ -227,13 +227,10 @@ function contextWindow(llm, candidate, prepared, images, opts) {
   return Math.max(0, Math.min(...known) - extraTokens);
 }
 
-async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmarkCatalog) {
+async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmarks) {
   const { llm } = ctx;
   const antigravity = ctx.get?.('antigravityRoutingCapabilities');
   const { images, requirements } = requestSurface(opts);
-  // One request ranks against a single imported snapshot even if a new file is
-  // published while provider discovery or preparation is still in flight.
-  const benchmarks = benchmarkCatalog?.snapshot?.() ?? benchmarkCatalog;
   const catalogs = new Map();
   const facts = new Map();
   const calls = new Map();
@@ -347,7 +344,9 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalo
   if (!plan) { summary.status = 'missing_plan'; yield failure('PLAN_MISSING'); return; }
   signal.throwIfAborted();
   summary.planDigest = plan.digest;
-  const { result: decision, prior, affinity } = await requestDecision(ctx.llm, plan, opts, turn, signal);
+  // Keep the decision's score references and execution evidence on the same snapshot.
+  const benchmarks = benchmarkCatalog?.snapshot?.() ?? benchmarkCatalog;
+  const { result: decision, prior, affinity } = await requestDecision(ctx.llm, plan, opts, turn, signal, benchmarks);
   const method = decision.source === 'inherited' ? 'inherited' : plan.mode === 'free_first' ? 'free_first' :
     ['model','extension','fixed','auxiliary'].includes(decision.source) ? decision.source : 'heuristic';
   summary.decision = { method, category: decision.category ?? null,
@@ -357,7 +356,7 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalo
     targetTurn: decision.assessmentEligible ? prior?.turn ?? null : null,
     inherited: decision.source === 'inherited', fallback: Boolean(decision.decisionFallback), singleGroup: decision.singleGroup };
   Object.assign(summary, { group: decision.group, source: decision.source, reasonCodes: decision.reasonCodes });
-  const { calls, ledger } = await prepareLedger(ctx, plan, decision, affinity, opts, signal, benchmarkCatalog);
+  const { calls, ledger } = await prepareLedger(ctx, plan, decision, affinity, opts, signal, benchmarks);
   summary.ledger = ledger.candidates.map(c => c.id);
   summary.exclusions = ledger.exclusions;
   summary.ranking = { ...ledger.ranking, positions: ledger.positions,

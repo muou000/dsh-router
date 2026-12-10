@@ -266,6 +266,24 @@ test('model capability maps through a configured fixed scale and respects a publ
   assert.deepEqual(ids(rank({ strategy: 'domain_balanced' })), []);
 });
 
+test('raw signed and Elo minimums use their own units and retain signed scores', () => {
+  const candidates = [
+    model('weak', { benchmarks: [{ id: 'aa-omniscience-v1.1', score: -8 }, { id: 'gdpval-aa-v2.1', score: 1550 }] }),
+    model('strong', { benchmarks: [{ id: 'aa-omniscience-v1.1', score: -2 }, { id: 'gdpval-aa-v2.1', score: 1610 }] }),
+  ];
+  const plan = compilePlan(fixed(candidates, { ranking: { strategy: 'domain_balanced' } }));
+  const taskProfile = { source: 'model', domains: [
+    { id: 'knowledge', weight: 1, essential: true, tier: 'routine', benchmarkMinimums: [{ id: 'aa-omniscience-v1.1', score: -5 }] },
+    { id: 'professional', weight: 1, essential: true, tier: 'standard', benchmarkMinimums: [{ id: 'gdpval-aa-v2.1', score: 1600 }] },
+  ] };
+  const ledger = run(plan, { context: { taskProfile, taskProfileVerified: true } });
+  assert.deepEqual(ids(ledger), ['strong']);
+  assert.deepEqual(ledger.positions[0].benchmarkEvidence.map(({ benchmarkId, score, threshold, thresholdSource }) =>
+    [benchmarkId, score, threshold, thresholdSource]), [
+    ['aa-omniscience-v1.1', -2, -5, 'model-benchmark'], ['gdpval-aa-v2.1', 1610, 1600, 'model-benchmark'],
+  ]);
+});
+
 test('benchmark routing applies a difficulty floor across essential domains before speed and price', () => {
   const id = 'frontiercode-aa-2.0';
   const entry = (candidate, coding, math, taskSeconds, taskCostMicros) => model(candidate, {

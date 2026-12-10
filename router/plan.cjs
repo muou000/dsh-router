@@ -218,6 +218,7 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
   const candidates = [];
   const positions = [];
   const exclusions = [];
+  const appliedMinimums = [];
   let affinityApplied = false;
   const candidateGroups = groups.map(([groupId, ids]) => {
     const rows = [];
@@ -243,6 +244,9 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
     } else if (benchmarkRanking) {
       const allowPublishedFallback = !context.taskProfileVerified && taskProfile.source === 'heuristic';
       const result = rankByBenchmarks(rows, taskProfile, snapshot.ranking, estimateTaskCosts, allowPublishedFallback);
+      for (const minimum of result.appliedMinimums ?? []) {
+        appliedMinimums.push(pooled ? minimum : { ...minimum, group: groups[index][0] });
+      }
       ranked = result.rows;
       // Missing evidence is not a failed score. With no evidence-backed route,
       // retain the published conservative path, never arbitrary regular models.
@@ -276,7 +280,8 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
   }
   const domain = taskProfile?.domains.reduce((a, b) => a.weight >= b.weight ? a : b).id;
   return frozen({ candidates, exclusions, digest: snapshot.digest, group: startGroup, category, positions,
-    ranking: { strategy, affinityApplied, ...(taskProfile && { domain, taskProfile }) } });
+    ranking: { strategy, affinityApplied, ...(taskProfile && { domain, taskProfile }),
+      ...(appliedMinimums.length && { appliedMinimums }) } });
 }
 
 module.exports = { compilePlan, freezeCandidates, selectedCandidateIds, MAX_REASONING_VARIANTS, MAX_EXECUTION_CANDIDATES };

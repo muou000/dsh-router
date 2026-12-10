@@ -63,10 +63,13 @@ window.__ModuleLoader__.load({
       taskProfile: ['Task profile', '任务画像'], taskProfileSource: ['Profile source', '画像来源'],
       difficulty: ['Difficulty (0–1)', '难度（0–1）'], taskDomains: ['Weighted domains', '加权领域'], essential: ['Essential', '关键领域'],
       difficulty_routine: ['Routine', '常规'], difficulty_standard: ['Standard', '进阶'], difficulty_hard: ['Hard', '高难'],
-      requiredScore: ['Minimum benchmark score', '最低评测分数'], thresholdSource: ['Threshold source', '门槛来源'],
+      requiredScore: ['Applied minimum score', '实际采用门槛'],
+      proposedMinimums: ['Benchmark minimums proposed by the decision model', '判断模型建议的榜单门槛'],
+      thresholdSource: ['Threshold source', '门槛来源'],
       difficultyTier: ['Difficulty tier', '难度档'],
       threshold_source_configured: ['Published plan', '已发布方案'],
       threshold_source_model: ['Decision model', '判断模型'],
+      'threshold_source_model-benchmark': ['Decision model’s benchmark minimum', '判断模型给出的榜单门槛'],
       'threshold_source_quality-floor': ['Published quality floor', '已发布质量底线'],
       'threshold_source_eligible-pool-percentile': ['Eligible candidates percentile', '可用候选分位值'],
       'threshold_source_eligible-pool-top': ['Highest eligible candidate score', '可用候选最高分'],
@@ -147,7 +150,9 @@ window.__ModuleLoader__.load({
             typeof domain.weight === 'number' ? `${Math.round(domain.weight * 1000) / 10}%` : null,
             (domain.tier ?? domain.difficulty) == null ? '' : ` · ${historyCode(t, 'difficulty', domain.tier ?? domain.difficulty)}`,
             domain.requiredCapability == null ? null : ` · ${t('requiredCapability')} ${domain.requiredCapability}`,
-            domain.essential ? ` · ${t('essential')}` : null) }));
+            domain.essential ? ` · ${t('essential')}` : null,
+            domain.benchmarkMinimums?.length ? h(HistoryItems, { label: t('proposedMinimums'), items: domain.benchmarkMinimums,
+              render: item => h(React.Fragment, null, h('code', null, item.id), ` ≥ ${item.score}`) }) : null) }));
     }
     function CandidateBenchmarkHistory({ t, position }) {
       const facts = [[t('capabilityScore'), position.capabilityScore], [t('requiredCapability'), position.requiredCapability],
@@ -199,7 +204,10 @@ window.__ModuleLoader__.load({
             [t('preferred'), ranking.preferredCandidateId],
           ] }) : null,
           ranking.taskProfile ? h(TaskProfileHistory, { t, profile: ranking.taskProfile }) : null,
-          h(HistoryItems, { items: ranking.positions, ordered: true, render: position => {
+          h(HistoryItems, { label: t('requiredScore'), items: ranking.appliedMinimums, render: item => h(React.Fragment, null,
+             historyEvidence(t, 'domain', item.domain), item.group ? ` (${item.group})` : '', ' · ',
+             h('code', null, item.benchmarkId), ` ≥ ${item.threshold} · `, historyEvidence(t, 'threshold_source', item.thresholdSource)) }),
+           h(HistoryItems, { items: ranking.positions, ordered: true, render: position => {
             if (!domainBalanced) {
               const facts = [position.reasonCodes?.join(', '), position.quality == null ? null : `${t('quality')}: ${position.quality}`,
                 position.costMicros == null ? null : `${t('cost')}: ${position.costMicros}`].filter(Boolean);

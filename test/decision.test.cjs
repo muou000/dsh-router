@@ -5,6 +5,7 @@ const http = require('node:http');
 const { once } = require('node:events');
 const { decide } = require('../router/decision.cjs');
 const { projectDecision } = require('../router/decision-context.cjs');
+const { createBenchmarkCatalog } = require('../router/benchmark-catalog.cjs');
 const { normalizeDecision, parseStrict, MAX_BYTES } = require('../router/extension.cjs');
 
 const model = { type: 'model', provider: 'test', model: 'judge' };
@@ -62,12 +63,48 @@ test('domain-balanced decisions require a finite capability score for every doma
   const valid = fixture(judged(1, null, null, { domains: [{ ...domain, requiredCapability: 0 }] }));
   const result = await decide(profiled, req(), valid);
   assert.equal(result.taskProfile.domains[0].requiredCapability, 0);
-  assert.match(valid.calls[0].system, /0–10 for greetings/);
+  assert.match(valid.calls[0].system, /benchmarkMinimums/);
   for (const requiredCapability of [undefined, null, '30', -1, 101]) {
     const judge = fixture(judged(1, null, null, { domains: [{ ...domain, requiredCapability }] }));
     const rejected = await decide(profiled, req(), judge);
     assert.equal(rejected.decisionFallback, 'decision_invalid_output');
     assert.equal(rejected.group, 'primary');
+  }
+});
+
+test('decision model sees versioned score meanings and snapshot references and can return separate raw minimums', async () => {
+  const ranking = { strategy: 'domain_balanced',
+    benchmarkThresholds: [{ id: 'aa-lcr-v1.1', routine: 40, standard: 60, hard: 70 }],
+    qualityFloors: [{ id: 'gdp-pdf', score: 18 }],
+  };
+  const profiled = plan({ ranking });
+  const benchmarkCatalog = createBenchmarkCatalog({ schemaVersion: 1, capturedAt: '2026-12-09',
+    models: [12, 25, 33.4].map((score, i) => ({ id: `PRIVATE-model-${i}`, modelIds: [],
+      benchmarks: [{ id: 'gdp-pdf', score }] })) });
+  const domain = { id: 'long_document', weight: 1, essential: true, tier: 'hard' };
+  const minimums = [{ id: 'aa-lcr-v1.1', score: 70 }, { id: 'gdp-pdf', score: 28 }];
+  const judge = fixture(judged(null, null, null, { domains: [{ ...domain, benchmarkMinimums: minimums }] }));
+  const result = await decide(profiled, req(), { ...judge, benchmarkCatalog });
+  assert.deepEqual(result.taskProfile.domains[0].benchmarkMinimums, minimums);
+  assert.equal(result.taskProfile.domains[0].requiredCapability, undefined);
+  const call = judge.calls[0];
+  const body = JSON.parse(call.messages[0].content[0].text);
+  const guidance = body.benchmark_guidance;
+  assert.deepEqual(guidance.domains.long_document, ['aa-lcr-v1.1', 'gdp-pdf']);
+  assert.equal(guidance.snapshot_date, '2026-12-09');
+  assert.match(guidance.task_examples.long_document, /resolve contradictions and cite exact sources/);
+  assert.match(guidance.benchmarks['gdp-pdf'].measure, /every criterion must pass/);
+  assert.deepEqual(guidance.benchmarks['gdp-pdf'].reference, { count: 3, min: 12, p10: 12, p50: 25, p90: 33.4, max: 33.4 });
+  assert.equal(guidance.benchmarks['gdp-pdf'].quality_floor, 18);
+  assert.deepEqual(guidance.benchmarks['aa-lcr-v1.1'].configured_minimums, { routine: 40, standard: 60, hard: 70 });
+  assert.match(call.system, /Never transfer a raw threshold/);
+  assert.doesNotMatch(JSON.stringify(call), /PRIVATE-model-/);
+
+  for (const benchmarkMinimums of [[], [minimums[0], minimums[0]], [{ id: 'ifbench', score: 35 }],
+    [{ id: 'gdp-pdf', score: 101 }], [{ id: 'gdp-pdf', score: '28' }]]) {
+    const invalid = fixture(judged(null, null, null, { domains: [{ ...domain, benchmarkMinimums }] }));
+    const rejected = await decide(profiled, req(), { ...invalid, benchmarkCatalog });
+    assert.equal(rejected.decisionFallback, 'decision_invalid_output');
   }
 });
 

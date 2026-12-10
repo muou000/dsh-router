@@ -186,6 +186,51 @@ test('Auto uses one semantic profile for the turn and dispatches a fast model th
   assert.ok(env.receipts[0].exclusions.some(row => row.id === 'r' && row.reason === 'benchmark_quality_below_floor'));
 });
 
+test('Auto uses each long-document benchmark’s own minimum and honors a published override', async () => {
+  const candidates = [
+    { ...candidate('r'), benchmarks: [{ id: 'gdp-pdf', score: 27 }] },
+    { ...candidate('p'), benchmarks: [{ id: 'gdp-pdf', score: 30 }] },
+  ];
+  const raw = smart({ candidates, regular: ['r'], primary: ['p'], ranking: { strategy: 'domain_balanced' } });
+  const domain = { id: 'long_document', weight: 1, essential: true, tier: 'hard' };
+  let output = { ...domain, benchmarkMinimums: [{ id: 'aa-lcr-v1.1', score: 70 }, { id: 'gdp-pdf', score: 28 }] };
+  const env = lab({ plan: raw, judge: () => ({ domains: [output] }) });
+  const session = env.session();
+  session.start('Reconcile conflicting figures across the long documents');
+  assert.deepEqual(await session.send(), [data('visible'), finish]);
+  const row = env.receipts.at(-1);
+  assert.equal(row.actualCandidate, 'p');
+  assert.deepEqual(row.exclusions, [{ id: 'r', reason: 'benchmark_quality_below_floor' }]);
+  const [evidence] = row.ranking.positions[0].benchmarkEvidence;
+  assert.equal(evidence.benchmarkId, 'gdp-pdf');
+  assert.equal(evidence.threshold, 28);
+  assert.equal(evidence.thresholdSource, 'model-benchmark');
+
+  env.setPlan({ ...raw, ranking: { ...raw.ranking,
+    benchmarkThresholds: [{ id: 'gdp-pdf', routine: 20, standard: 25, hard: 26 }],
+    qualityFloors: [{ id: 'gdp-pdf', score: 29 }],
+  } });
+  session.start('Verify the figures again under the published floor');
+  await session.send();
+  const [overridden] = env.receipts.at(-1).ranking.positions[0].benchmarkEvidence;
+  assert.equal(overridden.threshold, 29);
+  assert.equal(overridden.thresholdSource, 'quality-floor');
+
+  env.setPlan({ ...raw, ranking: { ...raw.ranking, qualityFloors: [{ id: 'gdp-pdf', score: 31 }] } });
+  session.start('Verify the figures under a stricter published floor');
+  const rejected = await session.send();
+  assert.equal(rejected.at(-1).reason.failure.code, 'NO_ELIGIBLE');
+  assert.deepEqual(env.receipts.at(-1).ranking.appliedMinimums, [{ domain: 'long_document', benchmarkId: 'gdp-pdf',
+    threshold: 31, thresholdSource: 'quality-floor' }]);
+
+  env.setPlan(raw);
+  output = { ...domain, requiredCapability: 70 };
+  session.start('Recheck the document with a legacy decision');
+  await session.send();
+  assert.equal(env.receipts.at(-1).actualCandidate, 'p');
+  assert.ok(env.receipts.at(-1).ranking.positions[0].reasonCodes.includes('benchmark_primary_fallback'));
+});
+
 test('Auto uses the published primary path when a classified domain has no benchmark coverage', async () => {
   const env = lab({
     plan: smart({

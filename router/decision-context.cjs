@@ -58,7 +58,7 @@ function visibleTurn(messages) {
 }
 
 /** messages are bounded, committed native user/assistant/tool messages supplied by the Host. */
-function projectDecision(plan, request) {
+function projectDecision(plan, request, guidance) {
   const input = request.messages;
   if (!Array.isArray(input) || !request.currentUserId) throw Error('decision_input_unavailable');
   const window = input.slice(-MAX_MESSAGES);
@@ -66,7 +66,7 @@ function projectDecision(plan, request) {
   if (current < 0 || window[current].id !== request.currentUserId) throw Error('decision_input_unavailable');
   const latest = content(window[current]);
   if (latest.length === 0) throw Error('decision_input_unavailable');
-  const body = { route: routeDescription(plan), latest_user: latest, visible_conversation: [], history_partial: Boolean(request.historyPartial || input.length > window.length), preceding_stage: null };
+  const body = { route: routeDescription(plan), latest_user: latest, visible_conversation: [], history_partial: Boolean(request.historyPartial || input.length > window.length), preceding_stage: null, ...guidance };
   // Retain the current input in full, or fall back locally. History consumes the remaining wire budget.
   if (Buffer.byteLength(JSON.stringify(body)) > MAX_BYTES) throw Error('decision_input_oversize');
   const prior = request.precedingStage;

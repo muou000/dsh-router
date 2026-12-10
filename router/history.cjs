@@ -3,6 +3,7 @@ const { createHash } = require('node:crypto');
 const { hostRequire, loadHost } = require('./host.cjs');
 const { benchmarkRemote } = require('./benchmark-catalog.cjs');
 const { MAX_EXECUTION_CANDIDATES } = require('./plan.cjs');
+const { MAX_BENCHMARK_MINIMUMS } = require('./benchmark-ranking.cjs');
 
 const LIMIT = 32;
 const sessionKey = id => createHash('sha256').update(id).digest('hex');
@@ -39,7 +40,9 @@ function recordSchema(z) {
   const profile = z.object({
     source: code.optional(), difficulty: unit,
     domains: z.array(z.object({ id: code, weight: unit, essential: z.boolean(), requiredCapability: percentage.optional(),
-      tier: z.enum(['routine', 'standard', 'hard']).optional() })).min(1).max(6),
+      tier: z.enum(['routine', 'standard', 'hard']).optional(),
+      benchmarkMinimums: z.array(z.object({ id: code, score: z.number().finite() })).min(1).max(MAX_BENCHMARK_MINIMUMS).optional(),
+    })).min(1).max(6),
   });
   const benchmarkEvidence = z.object({
     domain: code, benchmarkId: code, score: z.number().finite(), capability: percentage,
@@ -69,6 +72,8 @@ function recordSchema(z) {
     ranking: z.object({
       strategy: code, domain: code.optional(), qualityTolerance: percentage.optional(),
       taskProfile: profile.optional(), preferredCandidateId: name.nullable().optional(), affinityApplied: z.boolean(),
+      appliedMinimums: z.array(z.object({ group: code.optional(), domain: code, benchmarkId: code,
+        threshold: z.number().finite(), thresholdSource: code })).max(12).optional(),
       positions: z.array(z.object({
         id: name, group: code, quality: z.number().min(0).max(100).nullable(),
         costMicros: z.string().regex(/^\d{1,48}$/).nullable(), reasonCodes: z.array(code).max(16),

@@ -1,6 +1,6 @@
 'use strict';
 
-const { benchmarkFacts } = require('./benchmark-ranking.cjs');
+const { benchmarkFacts, INTELLIGENCE_INDEX_ID } = require('./benchmark-ranking.cjs');
 
 const MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024;
 const MAX_MODELS = 10_000;
@@ -42,6 +42,7 @@ function createBenchmarkCatalog(snapshot) {
   if (!validDate(snapshot.capturedAt)) throw new TypeError('invalid benchmark snapshot timestamp');
   const byId = new Map(), byAlias = new Map(), byRelease = new Map(), cache = new Map();
   const unknownEfforts = new Set();
+  const scoresByBenchmark = new Map();
   let totalAliases = 0;
   for (const raw of snapshot.models) {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw) || !isName(raw.id) || !Array.isArray(raw.modelIds) || raw.modelIds.length > 64 ||
@@ -57,6 +58,10 @@ function createBenchmarkCatalog(snapshot) {
     const id = idKey(raw.id);
     if (byId.has(id)) throw new TypeError('duplicate benchmark snapshot model');
     const facts = benchmarkFacts({ benchmarks: raw.benchmarks ?? [] });
+    for (const { id, score } of facts.benchmarks) {
+      if (!scoresByBenchmark.has(id)) scoresByBenchmark.set(id, []);
+      scoresByBenchmark.get(id).push(score);
+    }
     const row = Object.freeze({
       status: 'matched', modelId: raw.id, effort: raw.effort, snapshotDate: snapshot.capturedAt,
       benchmarks: Object.freeze(facts.benchmarks.map(entry => Object.freeze(entry))),
@@ -102,7 +107,14 @@ function createBenchmarkCatalog(snapshot) {
     cache.set(key, row);
     return row;
   }
-  return Object.freeze({ lookup });
+  const summaries = new Map();
+  for (const [id, scores] of scoresByBenchmark) {
+    scores.sort((a, b) => a - b);
+    const at = fraction => scores[Math.round((scores.length - 1) * fraction)];
+    summaries.set(id, Object.freeze({ count: scores.length, min: at(0), p10: at(.1), p50: at(.5), p90: at(.9), max: at(1) }));
+  }
+  return Object.freeze({ lookup, summary: id => summaries.get(id),
+    indexIds: Object.freeze([...summaries.keys()].filter(id => INTELLIGENCE_INDEX_ID.test(id)).sort()), date: snapshot.capturedAt });
 }
 
 function withBenchmarkData(candidate, result) {

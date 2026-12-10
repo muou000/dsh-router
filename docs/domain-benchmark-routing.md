@@ -13,9 +13,11 @@
 
 ## 能力门槛
 
-判断模型为最多六个领域分别给出 `routine`（常规）、`standard`（进阶）或 `hard`（高难）、相对权重、必需标记和 0–100 的最低能力分 `requiredCapability`。提示词给出问候、常规工作、多步推理和专家级任务的能力分参照。路由器用固定榜单标尺将判断分换算成评测原始分，门槛与候选池的分数分布无关。
+判断模型为最多六个领域给出难度、权重和必需标记。难度分为常规 `routine`、进阶 `standard` 和高难 `hard`。模型同时按榜单给出最低原始分 `benchmarkMinimums`，例如 `[{"id":"aa-lcr-v1.1","score":70},{"id":"gdp-pdf","score":28}]`。这两个数值用于演示，实际门槛由任务决定。旧格式的 0–100 `requiredCapability` 仍可用于原有榜单。
 
-榜单配置中的 `benchmarkThresholds` 可按难度覆盖模型门槛，`qualityFloors` 可再提高下限。路由记录展示模型给出的能力分、实际使用的榜单门槛及其来源。只使用本地规则时，有显式配置就执行配置的门槛，其余情况按可比的评测数据排序。
+提示词提供每项评测测量的能力、评分单位，以及同版快照已测记录的样本数、最小值、P10、P50、P90 和最高值。缺测保持未知。同一请求的提示词和筛选使用同一份快照。分位是历史分布参考，任务成功率与可验收的门槛需要通过代表性任务验证。GDP.pdf 使用全部标准同时通过的比例，AA‑LCR 使用长文档问答通过率，AA‑Omniscience 使用有符号净分，Elo 榜单使用各自的相对评级。[Artificial Analysis 评分方法](https://artificialanalysis.ai/methodology/intelligence-benchmarking)
+
+榜单配置中的 `benchmarkThresholds` 可按难度覆盖模型门槛，`qualityFloors` 可再提高下限。路由记录展示模型建议的原始分和实际使用的榜单门槛及其来源。只使用本地规则时，有显式配置就执行配置的门槛，其余情况按可比的评测数据排序。
 
 必需领域分别过线。路由器同时比较候选成绩和门槛的多领域加权余量。设 `q[d]` 和 `t[d]` 为按同一榜单标尺换算后的候选分数和门槛，领域权重归一化为 `w[d]`。多领域余量至少为零方可通过。
 
@@ -23,11 +25,11 @@
 Σ w[d] × (ln(1 + q[d]) − ln(1 + t[d])) ≥ 0
 ```
 
-百分制榜单和 AA 通用综合指数使用固定的 0–100 路由参考标尺。`benchmarkScales` 可覆盖默认标尺，也可为 Elo 等其他榜单提供固定标尺。没有固定标尺的榜单需要配置原始分门槛，才能用于有模型能力分的请求。所有正权重领域都需要可比证据。[公式研究与参考文献](research/multidomain-routing-formula.md)
+百分制榜单和 AA 通用综合指数使用固定的 0–100 路由参考标尺。AA‑Omniscience 的原始分门槛使用 −100 至 100 的固定标尺。Elo 榜单可以直接使用原始分门槛，默认用同次候选成绩及门槛的范围计算多领域加权余量。需要独立于候选池的加权标尺时，可为该榜单配置 `benchmarkScales`。所有正权重领域都需要可比证据。[公式研究与参考文献](research/multidomain-routing-formula.md)
 
 ## 领域与榜单 ID
 
-每个领域在同一次比较中使用同一版本的榜单，同等覆盖时按表中顺序选用。综合指数可用于通用领域，以及在所有达标候选都有同版数据时提供耗时参考。
+每个领域在同一次比较中使用同一版本的榜单，同等覆盖时按表中顺序选用。判断模型为适用榜单分别给出门槛后，路由从有门槛的榜单中按覆盖选用。发布方案显式配置的榜单门槛优先。综合指数可用于通用领域，以及在所有达标候选都有同版数据时提供耗时参考。
 
 | 领域 | 榜单 ID |
 |---|---|
@@ -42,7 +44,7 @@
 | 数学 `math` | `aime-2025`、`math-500` |
 | 编程 `coding` | `frontiercode-aa-2.0`、`livecodebench` |
 | 专业分析与交付 `professional` | `aa-analystagent`、`aa-briefcase-v1.1`、`gdpval-aa-v2.1` |
-| 长文档 `long_document` | `aa-lcr-v1.1` |
+| 长文档 `long_document` | `aa-lcr-v1.1`、`gdp-pdf`（需 GDP.pdf 原始分门槛） |
 | 指令遵循 `instruction` | `ifbench` |
 | 知识问答 `knowledge` | `aa-omniscience-v1.1`、`mmlu-pro` |
 | 通用 `general` | `intelligence-index-v5.0.2` |
