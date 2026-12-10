@@ -158,16 +158,35 @@ test('smart-saving decisions reuse a successful eligible candidate in their cano
   assert.deepEqual(paths(ledger), ['regular/b','regular/a','primary/p']);
 });
 
-test('an unconfigured FrontierCode routine threshold admits the public 49.1 score', () => {
+test('heuristic benchmark ranking uses available scores without setting an implicit minimum', () => {
   const id = 'frontiercode-aa-2.0';
   const plan = compilePlan(fixed([model('best', { benchmarks: [{ id, score: 49.1 }] }),
     model('low', { benchmarks: [{ id, score: 26 }] })], { ranking: { strategy: 'domain_balanced' } }));
-  const taskProfile = { domains: [{ id: 'coding', weight: 1, essential: true, tier: 'routine' }] };
-  const result = run(plan, { context: { taskProfile } });
-  assert.deepEqual(ids(result), ['best']);
-  const [evidence] = result.positions[0].benchmarkEvidence;
-  assert.equal(evidence.threshold, 37.55);
-  assert.equal(evidence.thresholdSource, 'eligible-pool-percentile');
+  const result = run(plan, { context: { domain: 'coding' } });
+  assert.deepEqual(ids(result), ['best', 'low']);
+  assert.equal(result.positions[0].benchmarkEvidence[0].threshold, undefined);
+});
+
+test('model capability maps through a configured fixed scale and respects a published hard floor', () => {
+  const id = 'aa-briefcase-v1.1';
+  const entries = [model('strong', { benchmarks: [{ id, score: 1400 }] }), model('under', { benchmarks: [{ id, score: 1250 }] })];
+  const taskProfile = { source: 'model', domains: [{ id: 'professional', weight: 1, essential: true,
+    tier: 'standard', requiredCapability: 30 }] };
+  const policy = { strategy: 'domain_balanced', benchmarkScales: [{ id, minScore: 1000, maxScore: 2000 }] };
+  const context = { taskProfile, taskProfileVerified: true };
+  const rank = ranking => run(compilePlan(fixed(entries, { ranking })), { context });
+  const result = rank(policy);
+  assert.deepEqual(ids(result), ['strong']);
+  assert.equal(result.positions[0].benchmarkEvidence[0].threshold, 1300);
+  assert.equal(result.positions[0].benchmarkEvidence[0].thresholdSource, 'model');
+  const floor = rank({ ...policy, qualityFloors: [{ id, score: 1350 }] });
+  assert.equal(floor.positions[0].benchmarkEvidence[0].threshold, 1350);
+  assert.equal(floor.positions[0].benchmarkEvidence[0].thresholdSource, 'quality-floor');
+  const legacy = rank({ strategy: 'domain_balanced', qualityFloors: [{ id, score: 1350 }] });
+  assert.deepEqual(ids(legacy), ['strong']);
+  assert.equal(legacy.positions[0].benchmarkEvidence[0].threshold, 1350);
+  assert.equal(legacy.positions[0].benchmarkEvidence[0].thresholdSource, 'quality-floor');
+  assert.deepEqual(ids(rank({ strategy: 'domain_balanced' })), []);
 });
 
 test('benchmark routing applies a difficulty floor across essential domains before speed and price', () => {

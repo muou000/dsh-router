@@ -11,8 +11,11 @@ const MODEL_PROMPT = [
   'Use numbers in [0,1] or null when unknown. 0 competence indicates a failed essential goal, 0.5 partial progress, 1 fulfilled. Give null historical judgments without a complete preceding_stage.',
 ].join(' ');
 const PROFILE_PROMPT = [
-  'Include domains, an array of 1 to 6 objects. Each object has an id from the supplied task_profile_domains, a positive relative weight at most 100, essential (boolean), and tier (routine, standard, or hard).',
+  'Include domains, an array of 1 to 6 objects. Each object has an id from the supplied task_profile_domains, a positive relative weight at most 100, essential (boolean), tier (routine, standard, or hard), and a numeric requiredCapability from 0 to 100.',
   'Set tier per domain. Routine uses established steps, standard requires applied reasoning, and hard requires expert work, unfamiliar constraints, or demanding verification.',
+  'Set requiredCapability to the lowest capability in that domain likely to satisfy the current request and its constraints. Use the fixed capability scale, independent of candidate scores and success probabilities.',
+  'Use these approximate capability anchors: 0–10 for greetings, acknowledgments, or equally trivial replies; 15–30 for straightforward explanations, bounded edits, or routine transformations; 35–55 for applied multi-step reasoning or debugging with verification; 60–80 for difficult diagnosis across components or expert synthesis; reserve 85+ for exceptional expert work with demanding verification or serious consequences.',
+  'For example, a standalone “你好” needs only general, weight 1, essential true, tier routine, requiredCapability 10. Calibrate each domain separately from the work it contributes, and use prior conversation only where it constrains the current request.',
   'Assign weights by contribution to task quality. Mark at least one domain essential, and mark each domain without which the main deliverable fails.',
   'Judge the work requested by the user, including deliverables and constraints. Use general alone only if no specific domain applies.',
 ].join(' ');
@@ -49,7 +52,7 @@ function reduceModel(plan, config, answer, preceding) {
   if (profiled) keys.push('difficulty', 'domains');
   if (!onlyKeys(answer, keys)) outputError();
   const taskProfile = profiled ? normalizeTaskProfile({ difficulty: answer.difficulty, domains: answer.domains, source: 'model' }) : null;
-  if (profiled && !taskProfile) outputError();
+  if (profiled && (!taskProfile || taskProfile.domains.some(domain => domain.requiredCapability === undefined))) outputError();
   const category = ['fixed_model', 'free_first'].includes(plan.mode) ? null : scopeOf(plan, answer);
   if (category === null && Object.hasOwn(answer, 'category')) outputError();
   const singleGroup = !selectedScope(plan, category).primary.length;

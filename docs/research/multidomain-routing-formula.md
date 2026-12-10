@@ -6,7 +6,7 @@
 
 ## 1. 判断难度与必须满足的领域
 
-判断模型只需输出已发布的领域 ID、各领域的相对权重、难度档和必需标记。权重可由任务中需要满足的要求决定，再对正权重归一化。难度可先用 `routine`、`standard`、`hard` 三档，逐档规定依赖范围、推理深度和验收复杂度。需要表达某个领域特别难时，可为该领域提供难度档。由已发布方案解释这些档位并维护门槛，决策模型不需要生成模型分数、价格或门槛。权重表达各分项在综合分中的取舍比例，必需标记表达某个领域能否被其他领域补偿。对判断模型的无效或不可用输出，应沿用已配置的保守回退并记录原因。现有分组筛选与手动选模仍可作为路由入口。[JRC 聚合指南 §2–3](https://knowledge-for-policy.ec.europa.eu/composite-indicators/toolkit_en/navigation-page/10-step-guide_en/step-7-aggregating-indicators_en) · [项目设置与回退](../domain-benchmark-routing.md)
+判断模型输出已发布的领域 ID、各领域的相对权重、难度档、必需标记和任务最低能力分。权重可由任务中需要满足的要求决定，再对正权重归一化。`routine`、`standard`、`hard` 三档描述依赖范围、推理深度和验收复杂度，并可用于配置人工门槛。路由器用固定榜单标尺将判断模型给出的能力分换算成原始分门槛。权重表达各分项在综合分中的取舍比例，必需标记表达某个领域能否被其他领域补偿。对判断模型的无效或不可用输出，应沿用已配置的保守回退并记录原因。现有分组筛选与手动选模仍可作为路由入口。[JRC 聚合指南 §2–3](https://knowledge-for-policy.ec.europa.eu/composite-indicators/toolkit_en/navigation-page/10-step-guide_en/step-7-aggregating-indicators_en) · [项目设置与回退](../domain-benchmark-routing.md)
 
 - **RouteLLM** 从偏好数据学出某一模型对中强模型胜出的条件概率 `P(strong wins | query)`，再以阈值选一次模型调用。这个值依赖训练数据、模型对和偏好标签。其 `PGR` 和 `CPT` 是多条查询上的质量回收比例和调用开销指标。[Ong 等，RouteLLM §3.1–3.2](https://arxiv.org/html/2406.18665#S3)
 - **Hybrid LLM** 将容易定义为小模型达到大模型或落在允许的质量差内，并从多次生成估计随机质量差。它也展示了用验证数据经验选择阈值的做法。本文提议的难度档属于项目自己的有序任务描述，不能借用论文的 BARTScore、阈值数值或概率解释。[Ding 等，Hybrid LLM §3、§4.5](https://arxiv.org/html/2404.14618#S3) · [阈值选择](https://arxiv.org/html/2404.14618#S4.SS5)

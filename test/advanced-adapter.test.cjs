@@ -112,9 +112,45 @@ test('custom category change isolates history and limits discovery to the select
   env.prepared.length=0;env.catalog.length=0;p=.3;s.start();await s.send();assert.deepEqual(env.prepared,['judge','p']);assert.deepEqual(env.catalog,['classifier','p-binding']);
 });
 
+test('Auto uses the model’s minimum score for a greeting regardless of the eligible candidate pool', async () => {
+  const scored = (id, score, taskSeconds) => ({ ...candidate(id), benchmarks: [
+    { id: 'intelligence-index-v5.0.2', score, taskSeconds, timingMetric: 'aa-index-estimated' },
+  ] });
+  const candidates = [scored('hydrogen', 50.99, 10), scored('neon', 59.82, 20), scored('carbon', 60.13, 30)];
+  const published = (extra = []) => smart({ candidates: [...candidates, ...extra], regular: ['hydrogen'],
+    primary: ['neon', 'carbon', ...extra.map(c => c.id)], ranking: { strategy: 'domain_balanced' } });
+  let requiredCapability = 10;
+  const env = lab({ plan: published(), judge: body => {
+    assert.ok(body.task_profile_domains.includes('general'));
+    return { pSimple: 1, domains: [{ id: 'general', weight: 1, essential: true, tier: 'routine', requiredCapability }] };
+  } });
+  const session = env.session();
+  for (const extra of [[], [scored('stronger', 80, 40)]]) {
+    env.setPlan(published(extra));
+    session.start('你好');
+    await session.send();
+    const receipt = env.receipts.at(-1);
+    assert.equal(receipt.actualCandidate, 'hydrogen');
+    assert.equal(receipt.ranking.taskProfile.domains[0].requiredCapability, 10);
+    const [evidence] = receipt.ranking.positions[0].benchmarkEvidence;
+    assert.equal(evidence.threshold, 10);
+    assert.equal(evidence.thresholdSource, 'model');
+    session.accepted();
+    session.done();
+  }
+  requiredCapability = 60;
+  session.start('用明确假设比较这两种方案');
+  await session.send();
+  const receipt = env.receipts.at(-1);
+  assert.equal(receipt.actualCandidate, 'carbon');
+  assert.equal(receipt.ranking.positions[0].benchmarkEvidence[0].threshold, 60);
+  assert.ok(receipt.exclusions.some(row => row.id === 'hydrogen' && row.reason === 'benchmark_quality_below_floor'));
+});
+
 test('Auto uses one semantic profile for the turn and dispatches a fast model that passes both domains', async () => {
   const domainProfile = { domains: [
-    { id: 'coding', weight: 6, essential: true, tier: 'routine' }, { id: 'math', weight: 4, essential: true, tier: 'hard' },
+    { id: 'coding', weight: 6, essential: true, tier: 'routine', requiredCapability: 20 },
+    { id: 'math', weight: 4, essential: true, tier: 'hard', requiredCapability: 60 },
   ] };
   const candidates = [
     ['r', 49.1, 70, 1], ['backup', 42, 81, 10], ['p', 48, 94, 30],
@@ -144,8 +180,9 @@ test('Auto uses one semantic profile for the turn and dispatches a fast model th
   assert.equal(env.receipts[0].ranking.taskProfile.source, 'model');
   assert.equal(env.receipts[1].ranking.taskProfile.source, 'inherited');
   assert.equal(env.receipts[0].ranking.taskProfile.domains[0].weight, 0.6);
-  assert.deepEqual(env.receipts[1].ranking.taskProfile.domains.map(d => d.tier), ['routine', 'hard']);
-  assert.deepEqual(env.receipts[0].ranking.positions[0].benchmarkEvidence.map(item => item.threshold), [40, 80]);
+  assert.deepEqual(env.receipts[1].ranking.taskProfile.domains.map(d => [d.tier, d.requiredCapability]), [['routine', 20], ['hard', 60]]);
+  assert.deepEqual(env.receipts[0].ranking.positions[0].benchmarkEvidence.map(item => [item.threshold, item.thresholdSource]),
+    [[40, 'configured'], [80, 'configured']]);
   assert.ok(env.receipts[0].exclusions.some(row => row.id === 'r' && row.reason === 'benchmark_quality_below_floor'));
 });
 

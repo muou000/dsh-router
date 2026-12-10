@@ -56,6 +56,21 @@ test('model call takes one fresh, tool-free request with a whitelisted projectio
   assert.doesNotMatch(JSON.stringify(call),/PRIVATE-|private_replay/);
 });
 
+test('domain-balanced decisions require a finite capability score for every domain', async () => {
+  const profiled = plan({ ranking: { strategy: 'domain_balanced' } });
+  const domain = { id: 'general', weight: 1, essential: true, tier: 'routine' };
+  const valid = fixture(judged(1, null, null, { domains: [{ ...domain, requiredCapability: 0 }] }));
+  const result = await decide(profiled, req(), valid);
+  assert.equal(result.taskProfile.domains[0].requiredCapability, 0);
+  assert.match(valid.calls[0].system, /0–10 for greetings/);
+  for (const requiredCapability of [undefined, null, '30', -1, 101]) {
+    const judge = fixture(judged(1, null, null, { domains: [{ ...domain, requiredCapability }] }));
+    const rejected = await decide(profiled, req(), judge);
+    assert.equal(rejected.decisionFallback, 'decision_invalid_output');
+    assert.equal(rejected.group, 'primary');
+  }
+});
+
 test('semantic thresholds and history protection follow scope, completeness and applicability',async()=>{
   for(const [s,h,a,expected,protectedStage] of [[.8,.5,.8,'regular',false],[.799,.9,0,'primary',false],[.90,.49,.5,'primary',true],[.90,.49,null,'primary',true],[.90,.49,.499,'regular',false],[.40,.1,.1,'primary',false],[null,.1,.1,'primary',false]]){
     const result=await decide(plan(),req(),fixture(judged(s,h,a))); assert.equal(result.group,expected);assert.equal(result.protected,protectedStage);

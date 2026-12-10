@@ -67,14 +67,18 @@ function normalizeTaskProfile(profile, fallbackDomain, fallbackDifficulty = 0.5)
   let totalWeight = 0;
   for (const item of profile.domains) {
     if (!item || typeof item !== 'object' || Array.isArray(item) ||
-        !Object.keys(item).every(key => ['id', 'weight', 'essential', 'tier'].includes(key)) ||
+        !Object.keys(item).every(key => ['id', 'weight', 'essential', 'tier', 'requiredCapability'].includes(key)) ||
         !['id', 'weight', 'essential'].every(key => Object.hasOwn(item, key)) ||
         !DOMAIN_IDS.has(item.id) || seen.has(item.id) || !Number.isFinite(item.weight) ||
         item.weight <= 0 || item.weight > 100 || typeof item.essential !== 'boolean') return null;
     const tier = Object.hasOwn(item, 'tier') ? item.tier : difficulty === undefined ? null : legacyTier(difficulty);
     if (!TIERS.includes(tier)) return null;
+    const requiredCapability = item.requiredCapability;
+    if (Object.hasOwn(item, 'requiredCapability') &&
+        (!Number.isFinite(requiredCapability) || requiredCapability < 0 || requiredCapability > 100)) return null;
     seen.add(item.id);
-    domains.push({ id: item.id, weight: item.weight, essential: item.essential, tier });
+    domains.push({ id: item.id, weight: item.weight, essential: item.essential, tier,
+      ...(requiredCapability !== undefined && { requiredCapability }) });
     totalWeight += item.weight;
   }
   if (!domains.some(item => item.essential) || (seen.has('general') && domains.length !== 1)) return null;
@@ -188,7 +192,8 @@ function scaleScore(score, scale) {
 }
 
 function capabilityFor(entry, scale) {
-  if (!entry || !scale || entry.score < scale.minScore || entry.score > scale.maxScore) return undefined;
+  if (!entry || !scale) return undefined;
+  if (!scale.reference && (entry.score < scale.minScore || entry.score > scale.maxScore)) return undefined;
   return scaleScore(entry.score, scale);
 }
 
@@ -199,47 +204,49 @@ function indexBoards(rows, ...settings) {
   return [GENERAL, ...Array.from(ids).filter(id => id !== GENERAL).sort((a, b) => b.localeCompare(a, 'en', { numeric: true }))];
 }
 
-function chooseBoard(rows, ids, scales, floors, thresholds) {
+function chooseBoard(rows, ids, scales, floors, thresholds, domain) {
   const withFloors = ids.filter(id => floors.has(id));
   const calibrated = ids.filter(id => thresholds.has(id));
   const pinned = withFloors.length ? withFloors : calibrated;
   let selected;
-  let mostCovered = pinned.length ? -1 : 0;
+  let mostCovered = 0;
   for (const id of pinned.length ? pinned : ids) {
     const measurements = rows.flatMap(row => {
       const score = row.benchmarks.get(id)?.score;
       return score === undefined ? [] : [score];
     });
-    const scale = scales.get(id) ?? (PERCENT_BOARDS.has(id) ? { minScore: 0, maxScore: 100 }
-      : observedScale(measurements, thresholds.get(id), floors.get(id)));
-    const covered = measurements.filter(score => capabilityFor({ score }, scale) !== undefined);
-    if (covered.length <= mostCovered) continue;
-    selected = { id, scale, scores: covered };
-    mostCovered = covered.length;
-    if (covered.length === rows.length) break;
+    const needsFixedScale = domain.requiredCapability !== undefined && !thresholds.has(id) && !floors.has(id);
+    let scale = scales.get(id);
+    if (!scale && PERCENT_BOARDS.has(id)) scale = { minScore: 0, maxScore: 100 };
+    // The AA Index uses signed points. The reference range maps the model's
+    // requirement without discarding real scores outside the range.
+    if (!scale && INTELLIGENCE_INDEX_ID.test(id)) scale = { minScore: 0, maxScore: 100, reference: true };
+    if (!scale && !needsFixedScale) scale = observedScale(measurements, thresholds.get(id), floors.get(id));
+    if (!scale) continue;
+    const coverage = measurements.filter(score => capabilityFor({ score }, scale) !== undefined).length;
+    if (coverage <= mostCovered) continue;
+    selected = { id, scale };
+    mostCovered = coverage;
+    if (coverage === rows.length) break;
   }
   return selected;
 }
 
-function thresholdFor(board, tier, floors, thresholds) {
-  if (!board?.scores.length) return undefined;
-  const explicit = thresholds.get(board.id)?.[tier];
-  const hardFloor = floors.get(board.id);
-  let score;
-  let source;
-  if (explicit !== undefined) {
-    score = explicit;
-    source = 'configured';
-  } else {
-    const sorted = board.scores.slice().sort((a, b) => a === b ? 0 : a < b ? -1 : 1);
-    if (tier === 'routine') {
-      const middle = Math.floor(sorted.length / 2);
-      score = sorted.length % 2 === 0 ? sorted[middle - 1] / 2 + sorted[middle] / 2 : sorted[middle];
-    } else score = tier === 'standard' ? sorted[Math.ceil(0.75 * sorted.length) - 1] : sorted.at(-1);
-    source = tier === 'hard' ? 'eligible-pool-top' : 'eligible-pool-percentile';
+function thresholdFor(board, domain, floors, thresholds) {
+  if (!board) return undefined;
+  let score = thresholds.get(board.id)?.[domain.tier];
+  let source = 'configured';
+  if (score === undefined && domain.requiredCapability !== undefined && !board.scale.observed) {
+    const { minScore, maxScore } = board.scale;
+    score = minScore === 0 && maxScore === 100 ? domain.requiredCapability
+      : minScore + (maxScore - minScore) * (domain.requiredCapability / 100);
+    source = 'model';
   }
-  if (hardFloor !== undefined && hardFloor > score) return { score: hardFloor, source: 'quality-floor' };
-  return { score, source };
+  const hardFloor = floors.get(board.id);
+  if (hardFloor !== undefined && (score === undefined || hardFloor > score)) {
+    return { score: hardFloor, source: 'quality-floor' };
+  }
+  return score === undefined ? undefined : { score, source };
 }
 
 function assessRow(row, domains, floors) {
@@ -251,14 +258,14 @@ function assessRow(row, domains, floors) {
   for (const { id, essential, weight, tier, board, threshold } of domains) {
     const entry = board && row.benchmarks.get(board.id);
     const capability = capabilityFor(entry, board?.scale);
-    if (capability === undefined || !threshold) return { reason: 'benchmark_score_missing' };
+    if (capability === undefined) return { reason: 'benchmark_score_missing' };
     const hardFloor = floors.get(board.id);
-    if ((essential && entry.score < threshold.score) || (hardFloor !== undefined && entry.score < hardFloor)) belowThreshold = true;
+    if ((essential && threshold && entry.score < threshold.score) || (hardFloor !== undefined && entry.score < hardFloor)) belowThreshold = true;
     weightedLog += weight * Math.log1p(capability);
-    thresholdLog += weight * Math.log1p(scaleScore(threshold.score, board.scale));
+    if (threshold) thresholdLog += weight * Math.log1p(scaleScore(threshold.score, board.scale));
     totalWeight += weight;
-    evidence.push({ domain: id, benchmarkId: board.id, score: entry.score, capability: capability * 100,
-      tier, threshold: threshold.score, thresholdSource: threshold.source,
+    evidence.push({ domain: id, benchmarkId: board.id, score: entry.score, capability: capability * 100, tier,
+      ...(threshold && { threshold: threshold.score, thresholdSource: threshold.source }),
       ...(board.scale.observed && { scaleSource: 'eligible-pool' }),
       ...(entry.taskSeconds !== undefined && { taskSeconds: entry.taskSeconds }),
       ...(entry.turnsPerTask !== undefined && { turnsPerTask: entry.turnsPerTask }),
@@ -296,8 +303,8 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
   const scales = new Map(ranking.benchmarkScales?.map(entry => [entry.id, entry]));
   const domains = taskProfile.domains.map(item => {
     const ids = item.id === 'general' ? indexBoards(rows, floors, thresholds, scales) : LEADERBOARDS.get(item.id);
-    const board = chooseBoard(rows, ids, scales, floors, thresholds);
-    return { ...item, board, threshold: thresholdFor(board, item.tier, floors, thresholds), ids };
+    const board = chooseBoard(rows, ids, scales, floors, thresholds, item);
+    return { ...item, board, threshold: thresholdFor(board, item, floors, thresholds), ids };
   });
   const hasApplicableFloor = domains.some(item => item.ids.some(id => floors.has(id) || thresholds.has(id)));
   if (allowPublishedFallback && domains.every(item => !item.board) && !hasApplicableFloor) {
@@ -317,19 +324,21 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
   if (!admitted.length) return { rows: admitted, exclusions };
 
   const workloads = domains.slice().sort((a, b) => b.weight - a.weight).map(item => item.board.id);
+  const hasThreshold = domains.some(domain => domain.threshold !== undefined);
   const timing = comparableTiming(admitted, workloads);
   const { source: costSource, values: costs } = estimateTaskCosts(admitted, timing?.benchmarkId ?? workloads[0]);
   for (const [index, row] of admitted.entries()) {
     const taskSeconds = timing ? row.benchmarks.get(timing.benchmarkId).taskSeconds : null;
     const cost = costs[index];
     const { geometric, required, evidence } = row.assessment;
-    const reasonCodes = ['benchmark_quality_passed'];
+    const reasonCodes = [hasThreshold ? 'benchmark_quality_passed' : 'domain_benchmark'];
     if (!timing) reasonCodes.push('task_time_not_comparable');
     if (timing && INTELLIGENCE_INDEX_ID.test(timing.benchmarkId) && !workloads.includes(timing.benchmarkId)) reasonCodes.push('general_timing_proxy');
     if (!costSource) reasonCodes.push('ranking_price_not_comparable');
     row.estimatedTaskCost = cost;
     row.metrics = {
-      quality: geometric, capabilityScore: geometric, requiredCapability: required,
+      quality: geometric, capabilityScore: geometric,
+      ...(hasThreshold && { requiredCapability: required }),
       estimatedTaskSeconds: taskSeconds, timingMetric: timing?.metric, timingBenchmarkId: timing?.benchmarkId,
       estimatedTaskCostMicros: cost?.toString() ?? null, costSource: costSource ?? undefined,
       benchmarkEvidence: evidence, geometricCapability: geometric, reasonCodes,

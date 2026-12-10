@@ -66,6 +66,8 @@ window.__ModuleLoader__.load({
       requiredScore: ['Minimum benchmark score', '最低评测分数'], thresholdSource: ['Threshold source', '门槛来源'],
       difficultyTier: ['Difficulty tier', '难度档'],
       threshold_source_configured: ['Published plan', '已发布方案'],
+      threshold_source_model: ['Decision model', '判断模型'],
+      'threshold_source_quality-floor': ['Published quality floor', '已发布质量底线'],
       'threshold_source_eligible-pool-percentile': ['Eligible candidates percentile', '可用候选分位值'],
       'threshold_source_eligible-pool-top': ['Highest eligible candidate score', '可用候选最高分'],
       capabilityScore: ['Capability score (0–100)', '能力分（0–100）'],
@@ -143,6 +145,7 @@ window.__ModuleLoader__.load({
           h(React.Fragment, null, historyEvidence(t, 'domain', domain.id), ' · ',
             typeof domain.weight === 'number' ? `${Math.round(domain.weight * 1000) / 10}%` : null,
             (domain.tier ?? domain.difficulty) == null ? '' : ` · ${historyCode(t, 'difficulty', domain.tier ?? domain.difficulty)}`,
+            domain.requiredCapability == null ? null : ` · ${t('requiredCapability')} ${domain.requiredCapability}`,
             domain.essential ? ` · ${t('essential')}` : null) }));
     }
     function CandidateBenchmarkHistory({ t, position }) {

@@ -37,7 +37,7 @@ function recordSchema(z) {
   const micros = z.string().regex(/^\d{1,48}$/);
   const profile = z.object({
     source: code.optional(), difficulty: unit,
-    domains: z.array(z.object({ id: code, weight: unit, essential: z.boolean(),
+    domains: z.array(z.object({ id: code, weight: unit, essential: z.boolean(), requiredCapability: percentage.optional(),
       tier: z.enum(['routine', 'standard', 'hard']).optional() })).min(1).max(6),
   });
   const benchmarkEvidence = z.object({
