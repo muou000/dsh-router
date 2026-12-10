@@ -306,9 +306,17 @@ window.__ModuleLoader__.load({
       clearConfirm: ['Confirm clearing the plan', '确认清除方案'],
       clearWarning: ['After clearing the plan, switch Auto sessions to a specific model until you publish a new plan.', '清除方案后，请将使用「自动」的会话切换到具体模型，直至发布新方案。'],
       cleared: ['Routing plan cleared.', '路由方案已清除。'],
+      decisionSettings: ['Routing strategy', '选模策略'],
+      candidatesTitle: ['Candidate groups', '候选模型分组'],
+      benchmarkSettings: ['Benchmark data', '评测依据'],
+      poolTitle: ['Candidate models', '候选模型'],
+      poolHint: ['To change fallback priority, edit the primary group under Grouped selection, then switch back to Intelligent selection before publishing.', '要调整回退顺序，请在「分组选模」中编辑主力组，再切回「智能选模」发布。'],
+      poolFallbackAfterPublish: ['The primary group is empty. Publishing will use the candidate list as the fallback order, starting with', '主力组为空。发布后将按候选列表顺序回退，首选模型为'],
+      poolEmpty: ['Add at least one candidate model.', '请至少添加一个候选模型。'],
+      groupEmpty: ['Add a model to this group.', '请为本组添加模型。'],
       regular: ['Regular models', '常规模型'],
       primary: ['Primary models', '主力模型'],
-      groupHint: ['Add at least one model to each group. The list order is used for Plan order and fallback.', '每组至少添加一个模型。列表顺序用于「方案顺序」及故障回退。'],
+      groupHint: ['Add at least one model to each group. List order determines grouped selection and fallback priority.', '每组至少添加一个模型。列表顺序用于分组选模和故障回退。'],
       advanced: ['Advanced calibration and overrides', '高级校准与覆盖'],
       advancedHint: ['Optional. Snapshot data and built-in thresholds are used unless overridden here.', '选填。未覆盖时使用快照数据和内置门槛。'],
       savedDefaults: ['Saved default prices in microunits per million tokens (input / output). Blank overrides use these rates.', '已保存的默认费率（输入 / 输出，微单位/百万令牌）。覆盖值留空时使用这些费率。'],
@@ -316,9 +324,9 @@ window.__ModuleLoader__.load({
       unknown: ['Unknown', '未知'],
       snapshotManage: ['Benchmark snapshot · import and status', '评测快照 · 导入与状态'],
       autoRanking: ['Automatic ranking strategy', '自动选模排序策略'],
-      strategy_manual: ['Plan order', '方案顺序'],
-      strategy_quality_first: ['Quality first', '质量优先'],
-      strategy_cheapest_with_rating_guard: ['Lowest price with quality guard', '质量保底下价格优先'],
+      strategy_manual: ['Grouped selection', '分组选模'],
+      strategy_quality_first: ['Grouped selection (quality first)', '分组选模（质量优先）'],
+      strategy_cheapest_with_rating_guard: ['Grouped selection (lowest price with quality guard)', '分组选模（质量保底、价格优先）'],
       strategy_domain_balanced: ['Intelligent (capability, time, price)', '智能选模（能力、耗时、价格）'],
       domainHint: ['The decision model assesses task difficulty and domain weights. Candidates must meet the required capability, then Auto sorts by shorter estimated task time and lower estimated cost in that order.', '判断模型评估任务难度和各领域权重。候选模型达到所需能力后，自动选模优先比较预计任务耗时，耗时并列时再比较预计费用。'],
       benchmarkCoverage: ['Copy exact versioned benchmark IDs from the guide linked in the README. Use comparable scores and task measurements taken under the same conditions.', '请从 README 链接的评测指南复制准确的版本化 ID，并使用相同条件下可比较的分数和任务测量值。'],
@@ -385,7 +393,7 @@ window.__ModuleLoader__.load({
       catalogPartial: ['Could not load models from', '以下供应商的模型加载失败'],
       retainedRules: ['This plan retains its published ranking or budget rules. Those rules may reorder or exclude models without a known rating or cost.', '此方案保留已配置的排序或预算规则。规则可能调整模型顺序，或排除评分、费用未知的模型。'],
       catalogEmpty: ['No models are available. Configure a provider in model settings, then refresh the list.', '没有可选模型。请先在模型设置中配置供应商，再刷新列表。'],
-      refresh: ['Refresh models and benchmark data', '刷新模型与评测数据'],
+      refresh: ['Refresh models and benchmarks', '刷新模型与评测'],
       choose: ['Select a model…', '选择模型…'],
       addModel: ['Add model', '添加模型'],
       missing: ['Model unavailable', '模型不可用'],
@@ -393,6 +401,9 @@ window.__ModuleLoader__.load({
       down: ['Move down', '下移'],
       remove: ['Remove', '移除'],
       decisionModel: ['Decision model', '判断模型'],
+      decisionTimeout: ['Decision timeout (seconds)', '判断超时（秒）'],
+      decisionTimeoutHint: ['Leave blank for 5 seconds. Publish the plan to apply the timeout. Auto falls back when the limit is reached.', '留空使用默认的 5 秒。发布方案后生效，超时会触发自动选模回退。'],
+      decisionTimeoutError: ['Enter a number from 0.001 to 60 with up to three decimal places.', '请输入 0.001 到 60 之间的数字，最多三位小数。'],
       heuristic: ['Use built-in rules', '使用内置规则'],
       savedExtension: ['Keep the published decision service', '沿用已发布的判断服务'],
       decisionPrivacy: ['The decision model receives the current request text and recent conversation context.', '判断模型会接收当前请求文本和近期会话上下文。'],
@@ -412,10 +423,10 @@ window.__ModuleLoader__.load({
 
     const buttonStyle = {
       ...base, padding: '6px 10px', borderRadius: 'var(--dsw-radius-md, 8px)',
-      border: '1px solid var(--dsw-alias-border-l2)', background: 'var(--dsw-alias-settings-card-fill)',
+      border: '1px solid var(--dsh-router-button-border, var(--dsw-alias-border-l2))', background: 'var(--dsw-alias-settings-card-fill)',
     };
     const inputStyle = {
-      boxSizing: 'border-box', width: '100%', minWidth: 0, padding: '6px 8px', font: 'inherit',
+      boxSizing: 'border-box', width: '100%', minWidth: 0, padding: '8px 10px', font: 'inherit',
       color: 'inherit', background: 'var(--dsw-alias-bg-module-platform)',
       border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 'var(--dsw-radius-md, 8px)',
     };
@@ -427,6 +438,26 @@ window.__ModuleLoader__.load({
     };
     const hintStyle = { margin: 0, color: 'var(--dsw-alias-label-secondary)', fontSize: '0.875rem' };
     const alertStyle = { ...hintStyle, color: 'var(--dsw-alias-state-warn-label)' };
+    const settingsHeading = { margin: 0, fontSize: '1rem', fontWeight: 650, lineHeight: 1.4 };
+    const settingsCard = { ...card, ...stack, padding: 16 };
+    const settingsBorder = '1px solid var(--dsw-alias-settings-card-stroke)';
+    const settingsGrid = {
+      ...stack, alignItems: 'start', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 21rem), 1fr))',
+    };
+    const settingsActions = { ...rowStyle, paddingBlockStart: 12, borderBlockStart: settingsBorder };
+    const settingsStyles = `
+      [data-dsh-router-settings] :is(button, input, select, textarea, summary):focus-visible {
+        outline: 2px solid var(--dsw-alias-label-primary);
+        outline-offset: 2px;
+      }
+      [data-dsh-router-settings] button:enabled:hover {
+        --dsh-router-button-border: var(--dsw-alias-label-secondary);
+      }
+    `;
+
+    function SettingsCard({ title, children }) {
+      return h('section', { style: settingsCard }, h('h3', { style: settingsHeading }, title), children);
+    }
 
     function Button({ primary, children, ...props }) {
       return h('button', {
@@ -453,7 +484,8 @@ window.__ModuleLoader__.load({
       return h('div', { style: { display: 'grid', gap: 4, minWidth: 0 } },
         h('label', { htmlFor: id }, label),
         h(multiline ? 'textarea' : 'input', {
-          id, value, onChange: event => onChange(event.target.value), style: inputStyle,
+          id, value, onChange: event => onChange(event.target.value),
+          style: error ? { ...inputStyle, borderColor: 'var(--dsw-alias-state-warn-label)' } : inputStyle,
           'aria-describedby': [errorId, hintId].filter(Boolean).join(' ') || undefined,
           'aria-invalid': error ? true : undefined, ...props,
         }),
@@ -501,7 +533,7 @@ window.__ModuleLoader__.load({
         match ? unavailable && t('effortUnavailable') : t('missing')].filter(Boolean).join(' · ');
     }
     function emptyPlan() {
-      return { mode: 'smart_saving', candidates: [], regular: [], primary: [] };
+      return { mode: 'smart_saving', candidates: [], regular: [], primary: [], ranking: { strategy: 'domain_balanced' } };
     }
     function smartDraft(plan) {
       if (!plan) return emptyPlan();
@@ -510,8 +542,11 @@ window.__ModuleLoader__.load({
       return { ...rest, mode: 'smart_saving',
         regular: (plan.mode === 'free_first' ? free : groups?.regular) ?? [], primary: groups?.primary ?? [] };
     }
+    function candidatePoolIds(plan) {
+      return [...new Set([...plan.regular, ...plan.primary])];
+    }
     function activeCandidates(plan) {
-      const used = new Set([...plan.regular, ...plan.primary, plan.ranking?.anchor]);
+      const used = new Set([...candidatePoolIds(plan), plan.ranking?.anchor]);
       return plan.candidates.filter(candidate => used.has(candidate.id));
     }
     const overridePriceFields = ['inputPriceMicrosPerMillion', 'outputPriceMicrosPerMillion'];
@@ -566,6 +601,15 @@ window.__ModuleLoader__.load({
       if (raw === undefined) return { text: current === undefined ? '' : format(current), value: current };
       const value = parse(raw.trim());
       return { text: raw, value, error: value === null ? invalid : undefined };
+    }
+    function decisionTimeoutField(decision, raw) {
+      if (decision?.type !== 'model' && decision?.type !== 'extension') return null;
+      return editedField(raw, decision.timeoutMs, 'decisionTimeoutError', text => {
+        if (!text) return undefined;
+        if (!/^(?:\d+|\d*[.,]\d{1,3})$/.test(text)) return null;
+        const ms = Math.round(Number(text.replace(',', '.')) * 1000);
+        return ms >= 1 && ms <= 60000 ? ms : null;
+      }, ms => String(ms / 1000));
     }
     function rankingEditsFor(plan, edits) {
       const domainBalanced = plan?.ranking?.strategy === 'domain_balanced';
@@ -622,9 +666,14 @@ window.__ModuleLoader__.load({
       const entry = { id, provider, model, ...(reasoningEffort !== undefined && { reasoningEffort }) };
       return { ...plan, candidates: [...plan.candidates, entry], [field]: [...plan[field], id] };
     }
-    function Group({ t, field, plan, change, groups, catalog, canSelect }) {
-      const label = t(field);
-      const ids = plan[field];
+    function fillMissingGroups(plan) {
+      if (plan.regular.length && plan.primary.length) return plan;
+      const pool = candidatePoolIds(plan);
+      return { ...plan, regular: plan.regular.length ? plan.regular : pool, primary: plan.primary.length ? plan.primary : pool };
+    }
+    function CandidateList({ t, field, plan, change, groups, catalog, canSelect }) {
+      const label = t(field ?? 'poolTitle');
+      const ids = field ? plan[field] : candidatePoolIds(plan);
       const lookup = new Map(plan.candidates.map(candidate => [candidate.id, candidate]));
       const catalogByRoute = new Map(catalog.map(route => [routeKey(route), route]));
       const included = new Set(ids.map(id => {
@@ -636,6 +685,7 @@ window.__ModuleLoader__.load({
       const available = ids.length < 64 ? catalog.flatMap(reasoningVariants).filter(route => !included.has(variantKey(route)) &&
         (activeIds.size < 64 || activeIds.has(existing(route)?.id))) : [];
       const groupRef = React.useRef(null);
+      const headingId = React.useId();
       const focusIndex = React.useRef(null);
       const occurrences = new Map();
       React.useLayoutEffect(() => {
@@ -650,27 +700,37 @@ window.__ModuleLoader__.load({
         if (to === 0 || to === ids.length - 1) focusIndex.current = to;
         change({ ...plan, [field]: next });
       }
-      return h('fieldset', { ref: groupRef, tabIndex: -1, style: { ...card, ...stack, margin: 0, minInlineSize: 0 } },
-        h('legend', null, label),
-        ids.length ? h('ol', { style: { ...stack, paddingInlineStart: 22, margin: 0 } }, ids.map((id, index) => {
+      return h('section', { ref: groupRef, tabIndex: -1, 'aria-labelledby': headingId, style: settingsCard },
+        h(field ? 'h4' : 'h3', { id: headingId, style: field ? { ...settingsHeading, fontSize: '0.9375rem' } : settingsHeading }, label),
+        field ? null : h('p', { style: hintStyle }, t('poolHint')),
+        !field && !plan.primary.length && ids.length ? h('p', { role: 'status', style: hintStyle },
+          t('poolFallbackAfterPublish'), ' ', routeLabel(lookup.get(ids[0]), catalog, t)) : null,
+        ids.length ? h(field ? 'ol' : 'ul', { role: field ? undefined : 'list',
+          style: { ...stack, gap: 0, paddingInlineStart: field ? 22 : 0, listStyle: field ? undefined : 'none', margin: 0 } }, ids.map((id, index) => {
           const candidate = lookup.get(id);
           const name = routeLabel(candidate, catalog, t);
           const occurrence = occurrences.get(id) ?? 0;
           occurrences.set(id, occurrence + 1);
-          return h('li', { key: JSON.stringify([id, occurrence]) }, h('div', { style: rowStyle },
-            h('span', { style: { flex: '1 1 12rem', overflowWrap: 'anywhere' } }, name),
-            h(Button, { disabled: index === 0, onClick: () => reorder(index, index - 1), 'aria-label': `${t('up')} ${name}` }, t('up')),
-            h(Button, { disabled: index === ids.length - 1, onClick: () => reorder(index, index + 1), 'aria-label': `${t('down')} ${name}` }, t('down')),
-            h(Button, { 'data-remove-model': '', 'aria-label': `${t('remove')} ${name}`, onClick: () => {
-              focusIndex.current = Math.min(index, ids.length - 2);
-              change({ ...plan, [field]: ids.filter((_, at) => at !== index) });
-            } }, t('remove'))));
-        })) : null,
+          return h('li', { key: JSON.stringify([id, occurrence]), style: { paddingBlock: 8, borderBlockEnd: settingsBorder } },
+            h('div', { style: rowStyle },
+              h('span', { style: { flex: '1 1 12rem', minWidth: 0, overflowWrap: 'anywhere' } }, name),
+              h('div', { style: rowStyle },
+                field ? h(Button, { disabled: index === 0, onClick: () => reorder(index, index - 1), 'aria-label': `${t('up')} ${name}` }, t('up')) : null,
+                field ? h(Button, { disabled: index === ids.length - 1, onClick: () => reorder(index, index + 1), 'aria-label': `${t('down')} ${name}` }, t('down')) : null,
+                h(Button, { 'data-remove-model': '', 'aria-label': `${t('remove')} ${name}`, onClick: () => {
+                  focusIndex.current = Math.min(index, ids.length - 2);
+                  if (field) change({ ...plan, [field]: ids.filter((_, at) => at !== index) });
+                  else change({ ...plan,
+                    regular: plan.regular.filter(candidateId => candidateId !== id),
+                    primary: plan.primary.filter(candidateId => candidateId !== id),
+                  });
+                } }, t('remove')))));
+        })) : h('p', { style: hintStyle }, t(field ? 'groupEmpty' : 'poolEmpty')),
         h(Select, {
           label: t('addModel'), 'aria-label': `${label} · ${t('addModel')}`, value: '', disabled: !canSelect || !available.length,
           onChange: value => {
             const route = available.find(item => variantKey(item) === value);
-            if (route) change(addToGroup(plan, field, route));
+            if (route) change(addToGroup(plan, field ?? 'regular', route));
           },
         }, option('', t('choose')), modelOptions(groups, available, true)));
     }
@@ -778,28 +838,26 @@ window.__ModuleLoader__.load({
           candidate.quoteMicros === undefined ? null : h('p', { style: hintStyle }, `${t('fixedQuote')} ${candidate.quoteMicros}`)));
     }
     const metricGrid = { ...stack, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 11rem), 1fr))' };
-    function RankingFields({ t, plan, original, catalog, catalogSettled, rankingEdits, changeStrategy, editBenchmarkSetting, editCandidate, decisionControls, lookupBenchmark, snapshotImport }) {
-      const strategy = plan.ranking?.strategy ?? 'manual';
-      const domainBalanced = strategy === 'domain_balanced';
+    function StrategySelect({ t, strategy, original, onChange }) {
       const strategies = new Set(['manual', 'domain_balanced', original?.strategy, strategy]);
       strategies.delete(undefined);
+      return h(Select, { label: t('autoRanking'), value: strategy, onChange },
+        [...strategies].map(value => option(value, t(`strategy_${value}`))));
+    }
+    function BenchmarkFields({ t, plan, catalog, catalogSettled, rankingEdits, editBenchmarkSetting, editCandidate, lookupBenchmark, snapshotImport }) {
+      const { domainBalanced, benchmarkSettings, benchmarkSettingsDirty } = rankingEdits;
       const candidates = activeCandidates(plan).filter(candidate => candidate.id !== plan.ranking?.anchor
         || plan.regular.includes(candidate.id) || plan.primary.includes(candidate.id) || rankingEdits.candidates.has(candidate.id));
-      const { benchmarkSettings, benchmarkSettingsDirty } = rankingEdits;
       const disclosure = useOpenOnError(rankingEdits.invalid);
       const hasManualScores = candidates.some(candidate => {
         const edit = rankingEdits.candidates.get(candidate.id)?.benchmarks;
         return (edit ? edit.value : candidate.benchmarks)?.length > 0;
       });
-      return h('div', { style: { ...card, ...stack } },
-        h(Select, { label: t('autoRanking'), value: strategy, onChange: changeStrategy },
-          [...strategies].map(value => option(value, t(`strategy_${value}`)))),
-        decisionControls,
+      return h(SettingsCard, { title: t('benchmarkSettings') },
         !domainBalanced && (rankingEdits.candidates.size || benchmarkSettingsDirty)
           ? h('p', { style: hintStyle }, t('pendingDomainEdits')) : null,
-        domainBalanced ? h('p', { style: hintStyle }, t('domainHint')) : null,
         h(SnapshotImport, { ...snapshotImport, t, warnMissing: domainBalanced && !hasManualScores }),
-        domainBalanced || rankingEdits.candidates.size ? h('details', { ref: disclosure },
+        domainBalanced || rankingEdits.candidates.size ? h('details', { ref: disclosure, style: { paddingBlockStart: 12, borderBlockStart: settingsBorder } },
           h('summary', { style: { cursor: 'pointer' } }, t('advanced'),
             rankingEdits.invalid ? ` · ${t('evidenceInvalid')}` : null),
           h('div', { style: { ...stack, marginBlockStart: 12 } },
@@ -817,14 +875,16 @@ window.__ModuleLoader__.load({
           candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, catalog, catalogSettled,
             fields: rankingEdits.candidates.get(candidate.id), edit: editCandidate, lookupBenchmark })))) : null);
     }
-    function PlanFields({ t, plan, change, catalog, ranking }) {
+    function PlanFields({ t, plan, change, catalog, ranking, decisionTimeout, editDecisionTimeout }) {
       const routes = catalogRoutes(catalog.groups);
       const decision = plan.decision;
       const decisionValue = decision?.type === 'model' ? routeKey(decision) : decision?.type === 'extension' ? 'extension' : '';
       const selectable = catalog.status === 'ready' ? routes : [];
       const retainedRules = plan.budgetMicros !== undefined || (plan.ranking && plan.ranking.strategy !== 'domain_balanced'
         && (plan.ranking.strategy !== 'manual' || plan.ranking.cacheAffinity));
-      const decisionControls = h(React.Fragment, null,
+      const strategy = plan.ranking?.strategy ?? 'manual';
+      const candidateListProps = { t, plan, change, groups: catalog.groups, catalog: routes, canSelect: catalog.status === 'ready' };
+      const decisionControls = h('div', { style: settingsGrid },
         h(Select, {
           label: t('decisionModel'), value: decisionValue,
           onChange(value) {
@@ -841,15 +901,26 @@ window.__ModuleLoader__.load({
         decision?.type === 'model' && !selectable.some(route => routeKey(route) === decisionValue)
           ? h('option', { value: decisionValue, disabled: true }, routeLabel(decision, routes, t)) : null,
         modelOptions(catalog.groups, selectable)),
-        plan.ranking?.strategy === 'domain_balanced' ? h('p', { style: hintStyle }, t('decisionProfileHint')) : null,
-        decisionValue ? h('p', { style: hintStyle }, t('decisionPrivacy')) : null);
+        decisionTimeout ? h(DraftField, {
+          label: t('decisionTimeout'), value: decisionTimeout.text, onChange: editDecisionTimeout,
+          inputMode: 'decimal', placeholder: '5', hint: t('decisionTimeoutHint'),
+          error: decisionTimeout.error && t(decisionTimeout.error),
+        }) : null);
       return h(React.Fragment, null,
-        h('p', { style: hintStyle }, t('groupHint')),
-        retainedRules ? h('p', { style: alertStyle }, t('retainedRules')) : null,
-        ...['regular', 'primary'].map(field => h(Group, {
-          key: field, t, field, plan, change, groups: catalog.groups, catalog: routes, canSelect: catalog.status === 'ready',
-        })),
-        h(RankingFields, { t, plan, catalog: routes, catalogSettled: catalog.status !== 'loading', ...ranking, decisionControls }));
+        h(SettingsCard, { title: t('decisionSettings') },
+          h(StrategySelect, { t, strategy, original: ranking.original, onChange: ranking.changeStrategy }),
+          strategy === 'domain_balanced' ? h('p', { style: hintStyle }, t('domainHint')) : null,
+          decisionControls,
+          strategy === 'domain_balanced' ? h('p', { style: hintStyle }, t('decisionProfileHint')) : null,
+          decisionValue ? h('p', { style: hintStyle }, t('decisionPrivacy')) : null,
+          retainedRules ? h('p', { style: alertStyle }, t('retainedRules')) : null),
+        strategy === 'domain_balanced' ? h(CandidateList, candidateListProps) : h('section', { style: stack },
+          h('h3', { style: settingsHeading }, t('candidatesTitle')),
+          h('p', { style: hintStyle }, t('groupHint')),
+          h('div', { style: settingsGrid }, ['regular', 'primary'].map(field => h(CandidateList, {
+            ...candidateListProps, key: field, field,
+          })))),
+        h(BenchmarkFields, { t, plan, catalog: routes, catalogSettled: catalog.status !== 'loading', ...ranking }));
     }
     // DSH rc.5 drops the Host transform callback when serializing the Config
     // schema. Read the accepted raw namespace in the shared mirror and let the
@@ -880,11 +951,22 @@ window.__ModuleLoader__.load({
       }, [load, attempt]);
       return { ...catalog, refresh: () => setAttempt(value => value + 1) };
     }
-    function planToPublish(plan, t, rankingEdits) {
+    function planToPublish(plan, t, rankingEdits, decisionTimeout) {
       if (plan === null) return null;
       if (rankingEdits.invalid) throw Error(t('rankingInvalid'));
-      for (const field of ['regular', 'primary']) {
-        if (!plan[field].length) throw Error(`${t(field)} · ${t('groupHint')}`);
+      if (decisionTimeout?.error) throw Error(t(decisionTimeout.error));
+      if (decisionTimeout && decisionTimeout.value !== plan.decision.timeoutMs) {
+        const { timeoutMs, ...decision } = plan.decision;
+        if (decisionTimeout.value !== undefined) decision.timeoutMs = decisionTimeout.value;
+        plan = { ...plan, decision };
+      }
+      if (rankingEdits.domainBalanced) {
+        if (!candidatePoolIds(plan).length) throw Error(t('poolEmpty'));
+        plan = fillMissingGroups(plan);
+      } else {
+        for (const field of ['regular', 'primary']) {
+          if (!plan[field].length) throw Error(`${t(field)} · ${t('groupHint')}`);
+        }
       }
       const candidates = activeCandidates(plan).map(({ tools, ...candidate }) => {
         const fields = rankingEdits.candidates.get(candidate.id);
@@ -1025,8 +1107,10 @@ window.__ModuleLoader__.load({
       const stale = draft !== null && (notice?.kind === 'conflict' || ready && current.revision !== draft.revision);
       const legacy = ready && plan && plan.mode !== 'smart_saving';
       const rankingEdits = rankingEditsFor(!legacy && ready ? plan : null, draft?.edits ?? emptyRankingEdits);
-      const dirty = draft !== null && (rankingEdits.dirty || JSON.stringify(plan) !== JSON.stringify(draft.base));
-      const canPublish = ready && writable && !busy && !stale && dirty && !rankingEdits.invalid;
+      const decisionTimeout = decisionTimeoutField(!legacy && ready ? plan?.decision : null, draft?.edits.decisionTimeout);
+      const timeoutChanged = decisionTimeout && decisionTimeout.value !== plan.decision.timeoutMs;
+      const dirty = draft !== null && (rankingEdits.dirty || timeoutChanged || JSON.stringify(plan) !== JSON.stringify(draft.base));
+      const canPublish = ready && writable && !busy && !stale && dirty && !rankingEdits.invalid && !decisionTimeout?.error;
       const catalogMessage = catalog.status === 'loading' ? 'catalogLoading'
         : catalog.status === 'error' ? 'catalogUnavailable'
           : catalog.failures?.length ? 'catalogPartial' : !catalog.groups.length ? 'catalogEmpty' : null;
@@ -1041,6 +1125,9 @@ window.__ModuleLoader__.load({
       }
       function changeStrategy(strategy) {
         updateDraft(prev => ({ ...prev, plan: withRankingStrategy(prev.plan, strategy, prev.base?.ranking) }));
+      }
+      function editDecisionTimeout(text) {
+        updateDraft(prev => ({ ...prev, edits: { ...prev.edits, decisionTimeout: text } }));
       }
       function editBenchmarkSetting(key, text) {
         updateDraft(prev => ({ ...prev, edits: { ...prev.edits, [key]: text } }));
@@ -1084,7 +1171,7 @@ window.__ModuleLoader__.load({
           return;
         }
         let value;
-        try { value = planToPublish(plan, t, rankingEdits); }
+        try { value = planToPublish(plan, t, rankingEdits, decisionTimeout); }
         catch (error) { setNotice({ kind: 'invalid', message: error.message }); return; }
         inFlight.current = true;
         setBusy('publishing');
@@ -1106,18 +1193,22 @@ window.__ModuleLoader__.load({
           setBusy(null);
         }
       }
-      return h('section', { 'data-dsh-router-settings': 'true', style: { ...stack, maxWidth: 720 } },
-        h('h2', { style: { margin: 0, fontSize: '1rem', fontWeight: 500 } }, t('title')),
-        h('p', { style: hintStyle }, t('intro')),
+      return h('section', { 'data-dsh-router-settings': 'true', style: { ...stack, gap: 20, maxWidth: 900 } },
+        h('style', null, settingsStyles),
+        h('header', { style: { ...rowStyle, justifyContent: 'space-between', alignItems: 'start' } },
+          h('div', { style: { ...stack, gap: 6, flex: '1 1 18rem' } },
+            h('h2', { style: { ...settingsHeading, fontSize: '1.25rem' } }, t('title')),
+            h('p', { style: hintStyle }, t('intro'))),
+          ready ? h(Button, {
+            onClick: () => { catalog.refresh(); benchmarkCache.invalidate(); }, disabled: catalog.status === 'loading',
+          }, t('refresh')) : null),
         !ready ? h('div', { style: stack },
           h('p', { role: snapshot.error || snapshot.view ? 'alert' : 'status', style: hintStyle },
             t(snapshot.error ? 'loadFailed' : snapshot.view ? 'unavailable' : 'loading')),
           (snapshot.error || snapshot.view) && !stale ? h('div', null, h(Button, { onClick: reload, disabled: Boolean(busy) }, t('retry'))) : null) : null,
         ready && !writable ? h('p', { role: 'status', style: hintStyle }, t('readOnly')) : null,
-        ready ? h('div', { style: rowStyle },
-          h(Button, { onClick: () => { catalog.refresh(); benchmarkCache.invalidate(); }, disabled: catalog.status === 'loading' }, t('refresh')),
-          catalogMessage ? h('p', { role: catalog.status === 'error' ? 'alert' : 'status', style: hintStyle },
-            t(catalogMessage), catalogMessage === 'catalogPartial' ? ` · ${catalog.failures.map(provider => provider.name).join(' / ')}` : null) : null) : null,
+        ready && catalogMessage ? h('p', { role: catalog.status === 'error' ? 'alert' : 'status', style: hintStyle },
+          t(catalogMessage), catalogMessage === 'catalogPartial' ? ` · ${catalog.failures.map(provider => provider.name).join(' / ')}` : null) : null,
         ready && plan === null && !draft ? h('div', { style: stack },
           h('p', { style: hintStyle }, t('noPlan')),
           writable ? h('div', null, h(Button, { primary: true, onClick: () => change(emptyPlan()) }, t('create'))) : null) : null,
@@ -1125,21 +1216,23 @@ window.__ModuleLoader__.load({
           writable ? h('div', { style: rowStyle },
             h(Button, { primary: true, onClick: () => change(smartDraft(plan)) }, t('migrate')),
             h(Button, { onClick: () => change(null) }, t('clear'))) : null) : null,
-        (!legacy && (ready && plan || draft)) ? h('form', { style: stack, onSubmit: publish, noValidate: true, 'aria-busy': busy === 'publishing' },
+        (!legacy && (ready && plan || draft)) ? h('form', { style: { ...stack, gap: 20 }, onSubmit: publish, noValidate: true, 'aria-busy': busy === 'publishing' },
           plan === null ? h('p', { role: 'status', style: alertStyle }, t('clearWarning'))
-            : h('fieldset', { disabled: !ready || !writable || Boolean(busy), style: { ...stack, margin: 0, padding: 0, border: 0, minInlineSize: 0 } },
-              h(PlanFields, { t, plan, change, catalog,
+            : h('fieldset', { disabled: !ready || !writable || Boolean(busy), style: { ...stack, gap: 20, margin: 0, padding: 0, border: 0, minInlineSize: 0 } },
+              h(PlanFields, { t, plan, change, catalog, decisionTimeout, editDecisionTimeout,
                 ranking: { original: (draft ? draft.base : published)?.ranking, rankingEdits, changeStrategy, editBenchmarkSetting,
                   editCandidate, lookupBenchmark, snapshotImport: snapshotImportProps },
               })),
           stale ? h('p', { role: 'alert', style: alertStyle }, t('conflict')) : null,
           rankingEdits.invalid ? h('p', { role: 'status', style: alertStyle }, t('rankingInvalid')) : null,
-          draft ? h('div', { style: rowStyle },
+          decisionTimeout?.error ? h('p', { role: 'status', style: alertStyle },
+            t('decisionTimeout'), ' · ', t(decisionTimeout.error)) : null,
+          draft ? h('div', { style: settingsActions },
             h(Button, { primary: true, type: 'submit', disabled: !canPublish },
               t(busy === 'publishing' ? 'publishing' : plan === null ? 'clearConfirm' : 'publish')),
             h(Button, { disabled: Boolean(busy), onClick: stale ? reload : () => { setDraft(null); setNotice(null); } },
               t(stale ? 'discardLatest' : 'discard')))
-            : writable ? h('div', null, h(Button, { onClick: () => change(null) }, t('clear'))) : null) : null,
+            : writable ? h('div', { style: settingsActions }, h(Button, { onClick: () => change(null) }, t('clear'))) : null) : null,
         notice?.kind === 'published' || notice?.kind === 'cleared'
           ? h('p', { role: 'status', style: hintStyle }, t(notice.kind)) : null,
         notice && !['published', 'cleared'].includes(notice.kind) && (notice.kind !== 'conflict' || notice.message)

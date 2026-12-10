@@ -26,7 +26,7 @@ const decision = z.object({
   type: z.union(['heuristic', 'model', 'extension']).required(),
   provider: z.string(), model: z.string(), endpoint: z.string(),
   simpleThreshold: z.number().min(0).max(1), competenceFloor: z.number().min(0).max(1),
-  timeoutMs: integer(),
+  timeoutMs: z.number().min(1).max(60000).step(1),
 });
 const ranking = z.object({
   strategy: z.union(['manual', 'quality_first', 'cheapest_with_rating_guard', 'domain_balanced']).required(),
