@@ -10,7 +10,7 @@ Windows、DSH Desktop `0.2.2-rc.5`、Electron `44.7.0`、Chrome 和 `@local/dsh-
 pwsh -NoProfile -File ./test/integration/run.ps1
 ```
 
-2026-12-06 实测 **30/30 个原生页面请求场景通过**，包括原有 17 个请求和新增 13 个请求，完整命令退出码为 `0`。`CASE` 记录实际执行候选与 Host 的轮次终态，`REPLAY` 记录新 Host 上两次生产命令的输出。进阶用例还会打开「自动 · 路由记录」检查已保存的决策与排序证据。
+2026-12-06 实测 **30/30 个原生页面请求场景通过**，包括原有 17 个请求和新增 13 个请求，完整命令退出码为 `0`。`CASE` 记录实际执行候选与 Host 的轮次终态，`REPLAY` 记录新 Host 上两次生产命令的输出。进阶用例还会打开会话的「路由记录」标签，检查已保存的决策与排序证据。
 
 只复跑指定套件时，可在子 PowerShell 进程中设置 `ROUTER_TEST_SUITES`，支持逗号分隔的 `main`、`missing`、`empty`、`three-questions`、`free-first`、`guarded-price`、`quality-floor` 和 `http-extension`。
 

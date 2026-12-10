@@ -57,13 +57,29 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
   async function history() {
     const commandReads = () => rows().filter(row => row.event === 'history-command').length;
     const priorCommandReads = commandReads();
-    const dialog = `document.querySelector('dialog[open][aria-labelledby]')`;
-    await click(`document.querySelector('[data-dsh-router-history]')`, 'routing history');
-    await until('history dialog finishes loading', () => check(`${dialog}?.querySelector('[role=list], [role=alert]') ||
-      /No automatic routing records|还没有自动路由记录/.test(${dialog}?.innerText ?? '')`));
-    const error = await evaluate(`${dialog}?.querySelector('[role=alert]')?.innerText ?? null`);
-    assert.equal(error, null, 'the routing history dialog must render the read result');
-    const receipts = await evaluate(`Array.from(${dialog}.querySelectorAll('[role=list] > li')).map(receipt => {
+    const tab = labels => `Array.from(document.querySelectorAll('[data-conversation-tabs] [role=tab]')).find(el => ${JSON.stringify(labels)}.includes(el.innerText.trim()))`;
+    const chat = tab(['聊天', 'Chat', '对话']);
+    const trajectory = tab(['轨迹', 'Trajectory']);
+    const routing = tab(['路由记录', 'Routing history']);
+    const statistics = tab(['统计', 'Statistics', 'Stats']);
+    const panel = `document.querySelector('[data-slot="conversation.view"] [data-dsh-router-history]')`;
+    await until('routing history in the conversation tab bar', () => check(routing));
+    assert.equal(await check(chat), true);
+    assert.equal(await check(trajectory), true);
+    if (suite === 'main') {
+      await until('Statistics beside routing history', () => check(statistics));
+      assert.equal(await check(`(${statistics}).compareDocumentPosition(${routing}) & Node.DOCUMENT_POSITION_FOLLOWING`), true);
+    }
+    await click(trajectory, 'native Trajectory tab');
+    await until('native Trajectory ledger', () => check(`document.querySelector('[data-trajectory-scroll]')?.offsetWidth`));
+    assert.equal(await check(`document.querySelector('[data-dsh-router-history]')`), false);
+    await click(routing, 'native Routing history tab');
+    await until('routing history finishes loading', () => check(`${panel}?.querySelector('[role=list], [role=alert]') ||
+      /No automatic routing records|还没有自动路由记录/.test(${panel}?.innerText ?? '')`));
+    const error = await evaluate(`${panel}?.querySelector('[role=alert]')?.innerText ?? null`);
+    assert.equal(error, null, 'routing history must render the read result');
+    assert.equal(await evaluate(`(${routing}).getAttribute('aria-selected')`), 'true');
+    const receipts = await evaluate(`Array.from(${panel}.querySelectorAll('[role=list] > li')).map(receipt => {
       const summary = receipt.innerText;
       const disclosure = receipt.querySelector('details');
       if (disclosure.open) throw Error('Routing details must start collapsed');
@@ -72,17 +88,15 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
       return { summary, details: disclosure.innerText, attempts: attempts ? Array.from(attempts.children, item => item.innerText) : [] };
     })`);
     assert.equal(commandReads(), priorCommandReads, 'opening history does not execute a slash command');
-    await rpc('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-    await rpc('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
-    await until('history dialog dismissed',()=>check(`!${dialog}`));
-    await until('focus returns to routing history button',()=>check(`document.activeElement?.matches('[data-dsh-router-history]')`));
+    await click(chat, 'native Chat tab');
+    await until('routing history leaves the conversation view', () => check(`!${panel}`));
     return receipts;
   }
   const simplePrompt='今天星期几？', complexPrompt='修改 a.rs 和 b.rs';
   await manual('regular');
   if(suite==='main') {
-    assert.deepEqual(await history(), [], 'a manual session can open the empty history');
     await send('regular-simple',simplePrompt,['regular'],'ACCEPT_regular_regular-simple',{reason:'completed'});
+    assert.deepEqual(await history(), [], 'a manual session has no automatic routing records');
     await send('regular-complex',complexPrompt,['regular'],'ACCEPT_regular_regular-complex',{reason:'completed'});
   }
   await automatic();

@@ -104,7 +104,9 @@ function prepare(root, env, suite, endpoint) {
       })),
     }));
   }
-  fs.writeFileSync(patch, `${routerOverride}- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n`);
+  const statisticsView = suite === 'main'
+    ? '    - id: ui-stats\n      name: "@deepseek-ai/dsh-experimental-client-ui-stats"\n' : '';
+  fs.writeFileSync(patch, `${routerOverride}- insert:\n    - id: acceptance-candidates\n      name: ${JSON.stringify(fixture.replaceAll('\\','/'))}\n${statisticsView}`);
   fs.writeFileSync(path.join(root,'scenario'),'startup');
   return patch;
 }

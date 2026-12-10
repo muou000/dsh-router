@@ -102,9 +102,11 @@ window.__ModuleLoader__.load({
       reason_no_weighted_metrics: ['No weighted measurements available', '没有可用的加权数据'],
     };
     const labels = {
-      en: { history: 'Routing history', unavailable: 'Routing history could not be loaded.', close: 'Close',
+      en: { history: 'Routing history', unavailable: 'Routing history could not be loaded.',
+        historyRestricted: 'Routing history is unavailable for this session.',
         setup: 'Configure and publish a plan in Settings → Automatic model selection, or choose a specific model.' },
-      zh: { history: '路由记录', unavailable: '无法加载路由记录。', close: '关闭',
+      zh: { history: '路由记录', unavailable: '无法加载路由记录。',
+        historyRestricted: '当前会话无法查看路由记录。',
         setup: '请在「设置 → 自动模型选择」中配置候选并发布方案，或切换到具体模型。' },
     };
     for (const [key, pair] of Object.entries(historyCopy)) {
@@ -239,59 +241,35 @@ window.__ModuleLoader__.load({
         h(HistoryDetails, { row, t }));
     }
 
-    function History({ run, t, useAccess, available }) {
+    function History({ run, t, useAccess, useSession, available }) {
       const allowed = useAccess('dshRouterHistory/read');
+      const running = useSession(snapshot => snapshot.running);
+      const [retry, setRetry] = React.useState(0);
       const [view, setView] = React.useState(null);
-      const request = React.useRef(null);
-      const dialog = React.useRef(null);
-      const opener = React.useRef(null);
-      const titleId = React.useId();
-      const shown = available && allowed && view !== null;
-      React.useLayoutEffect(() => {
-        if (shown && !dialog.current?.open) dialog.current?.showModal();
+      React.useEffect(() => {
         if (!available || !allowed) {
-          request.current = null;
           setView(null);
+          return;
         }
-      }, [shown, available, allowed]);
-      if (!available || !allowed) return null;
-      async function open() {
-        const reading = {};
-        request.current = reading;
-        setView({ status: 'loading' });
-        try {
-          const response = await run();
-          if (request.current !== reading) return;
-          setView(response.ok && Array.isArray(response.value)
-            ? { status: 'ready', records: response.value } : { status: 'error' });
-        } catch {
-          if (request.current === reading) setView({ status: 'error' });
-        }
-      }
-      return h(React.Fragment, null,
-        h('button', {
-          type: 'button', 'aria-haspopup': 'dialog', 'data-dsh-router-history': 'true',
-          ref: opener, style: base, onClick: open,
-        }, t('history')),
-        !shown ? null : h('dialog', {
-          ref: dialog, 'aria-labelledby': titleId,
-          onClose: () => { request.current = null; setView(null); opener.current?.focus(); },
-          style: {
-            boxSizing: 'border-box', width: 'min(42rem, calc(100vw - 32px))', maxHeight: '75vh', overflow: 'auto', font: 'inherit',
-            padding: 16, color: 'var(--dsw-alias-label-primary, CanvasText)', background: 'var(--dsw-alias-bg-module-platform, Canvas)',
-            border: '1px solid var(--dsw-alias-border-l1, CanvasText)', borderRadius: 'var(--dsw-radius-md, 8px)',
-            boxShadow: 'var(--dsw-elevation-prominent)',
-          },
-        }, h('header', { style: { ...historyRow, alignItems: 'center', marginBlockEnd: 12 } },
-          h('h2', { id: titleId, style: { margin: 0, fontSize: '1.125rem' } }, t('history')),
-          h('button', { type: 'button', style: buttonStyle, onClick: () => dialog.current.close() }, t('close'))),
-          view.status === 'loading' ? h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('loading'))
-            : view.status === 'error' ? h('div', null,
+        let current = true;
+        Promise.resolve().then(run).then(response => {
+          if (current) setView(response?.ok && Array.isArray(response.value)
+            ? { status: 'ready', records: response.value }
+            : { status: 'error' });
+        }).catch(() => { if (current) setView({ status: 'error' }); });
+        return () => { current = false; };
+      }, [available, allowed, retry, run, running]);
+      return h('section', { 'aria-label': t('history'), 'data-dsh-router-history': 'true',
+        style: { width: '100%', maxWidth: '48rem', boxSizing: 'border-box', marginInline: 'auto', padding: '16px' } },
+        !available || !allowed ? h('p', { style: { ...historySoft, margin: 0 } }, t('historyRestricted'))
+          : !view ? h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('loading'))
+            : view.status === 'error' ? h(React.Fragment, null,
               h('p', { role: 'alert' }, t('unavailable')),
-              h('button', { type: 'button', style: buttonStyle, onClick: open }, t('retry')))
+              h('button', { type: 'button', style: buttonStyle,
+                onClick: () => { setView(null); setRetry(value => value + 1); } }, t('retry')))
               : view.records.length ? h('ul', { role: 'list', style: historyListStyle },
                 view.records.map(row => h(HistoryReceipt, { key: row.requestId, row, t })))
-                : h('p', { style: { ...historySoft, margin: 0 } }, t('empty'))));
+                : h('p', { style: { ...historySoft, margin: 0 } }, t('empty')));
     }
 
     function SetupHint({ store, mirror, t }) {
@@ -1341,8 +1319,10 @@ window.__ModuleLoader__.load({
           });
           // The mounted namespace is its own Cordis service.
           historyCtx.inject([`remote.${service}`], readCtx => {
-            readCtx.slots.inject(composerSlot, () => readCtx.slots.register({
-              name: composerSlot, id: 'dsh-router-history', order: 5, locale: ns,
+            const t = readCtx.locale.bind(ns);
+            readCtx.slots.inject('conversation.view', () => readCtx.slots.register({
+              name: 'conversation.view', id: 'dsh-router-history', order: 50, locale: ns,
+              label: () => t('history'),
               inject: sessionId => ({
                 available: readCtx.sessions.subagentAddress(sessionId) === undefined,
                 run: () => readCtx.remote.dshRouterHistory.read(sessionId),
