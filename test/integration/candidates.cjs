@@ -54,7 +54,7 @@ async function verifyHistoryRead(ctx, cwd) {
   }
 }
 
-exports.inject = ['llm', 'sessions', 'sessionPersistence', 'sessionController', 'workspaceController', 'agentDefaultModel', 'commands'];
+exports.inject = ['llm', 'sessions', 'sessionPersistence', 'sessionController', 'workspaceController', 'agentDefaultModel', 'agentTeams', 'commands'];
 exports.apply = async function (ctx) {
   const root = process.env.ROUTER_ACCEPTANCE_ROOT;
   if (!root || path.dirname(process.env.DSH_HOME) !== root || process.env.DSH_PROFILE === 'desktop') throw Error('scratch web profile required');
@@ -63,6 +63,10 @@ exports.apply = async function (ctx) {
   const suite = fs.readFileSync(path.join(root, 'suite'), 'utf8');
   const scenario = () => fs.readFileSync(path.join(root, 'scenario'), 'utf8').trim();
   const turns = new Map();
+  ctx.on('agent/created', ({ agent, source }) => {
+    if (source !== 'startup' || agent.session.header.origin === 'subagent') return;
+    write({ event: 'defaults', teamEnabled: ctx.agentTeams.isEnabled(agent), model: agent.model.current() });
+  });
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
       turns.set(session.id, event.seq);

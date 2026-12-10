@@ -4,7 +4,7 @@
 
 ## 复现范围
 
-启动器复制包清单声明的生产文件到临时 Web profile，加载 `@local/dsh-router` 的 Host 和浏览器入口。Chromium 使用独立用户目录，Host 和 CDP 只监听回环地址。子进程环境排除模型凭据。两个固定候选应答由本地适配器生成，测试运行产生的供应商账单为零。生产代码承担分类、资格过滤、选模、重试控制和历史记录。[启动器](../test/integration/run.cjs) · [候选适配器](../test/integration/candidates.cjs) · [页面操作与断言](../test/integration/scenarios.cjs)
+启动器复制包清单声明的生产文件到临时 Web profile，加载 `@local/dsh-router` 的 Host 和浏览器入口。Chromium 使用独立用户目录，Host 和 CDP 只监听回环地址。子进程环境排除模型凭据。两个固定候选应答由本地适配器生成，测试运行产生的供应商账单为零。生产代码承担分类、资格过滤、选模、重试控制和历史记录。集成夹具还核对新根 Agent 默认开启 Team，并使用 `dsh-router/auto` 作为默认路由；已有 Team 选择或会话模型的恢复语义由 DSH 保留。[启动器](../test/integration/run.cjs) · [候选适配器](../test/integration/candidates.cjs) · [页面操作与断言](../test/integration/scenarios.cjs)
 
 | 操作 | 验收标准 |
 | --- | --- |

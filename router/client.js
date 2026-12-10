@@ -298,7 +298,11 @@ window.__ModuleLoader__.load({
       const active = isAuto(useSnapshot(store).current);
       const settings = useSnapshot(mirror);
       React.useEffect(() => { if (active) void mirror.ensure(); }, [active, mirror]);
-      if (!active || findNamespace(settings.view)?.value?.plan !== null) return null;
+      const plan = findNamespace(settings.view)?.value?.plan;
+      // Config mirrors omit a schema-defaulted null value on rc.5. Treat that
+      // omission as an unpublished plan, while retaining the hint once a plan
+      // is actually present.
+      if (!active || (plan !== undefined && plan !== null)) return null;
       return h('span', { role: 'status', style: hintStyle, 'data-dsh-router-setup': 'true' }, t('setup'));
     }
 

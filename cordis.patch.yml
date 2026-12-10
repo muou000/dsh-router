@@ -1,3 +1,20 @@
+# Keep DSH Agent Teams enabled for every new root Session. The Team service
+# still honors a Session's explicit saved mode and never changes resumed roots.
+- id: agent-team
+  name: '@deepseek-ai/dsh-agent-team'
+  config:
+    maxTasks: 256
+    defaultEnabled: true
+
+# New roots and their spawned teammates start on the router's virtual model.
+# dsh-router resolves this route through its adapter and chooses the concrete
+# provider/model for each request.
+- id: agent-default-model
+  name: '@deepseek-ai/dsh-agent-default-model'
+  config:
+    provider: dsh-router
+    model: auto
+
 - insert:
     - id: dsh-router
       name: '@muou000/dsh-router'

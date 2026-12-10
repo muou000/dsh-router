@@ -147,6 +147,12 @@ async function run(suite) {
 async function runProfile(suite, root, endpoint) {
   const env = environment(root), patch = prepare(root, env, suite, endpoint);
   const live=await host(root,env,patch);
+  if (suite !== 'settings') {
+    const defaults = readRows(root).find(row => row.event === 'defaults');
+    assert.ok(defaults, 'a new root Agent reports the configured defaults');
+    assert.equal(defaults.teamEnabled, true, 'new root Sessions enable Agent Teams');
+    assert.deepEqual(defaults.model, { provider: 'dsh-router', model: 'auto' }, 'new root Agents use the router route');
+  }
   if (suite === 'settings') {
     stop(live.p);
     const cold = await host(root,env,patch,true);
