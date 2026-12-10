@@ -158,6 +158,83 @@ test('smart-saving decisions reuse a successful eligible candidate in their cano
   assert.deepEqual(paths(ledger), ['regular/b','regular/a','primary/p']);
 });
 
+test('missing benchmark evidence falls back only to eligible primary bindings in published order', () => {
+  const taskProfile = { source: 'model', domains: [
+    { id: 'long_document', weight: 1, essential: true, tier: 'hard', requiredCapability: 70 },
+    { id: 'knowledge', weight: 1, essential: true, tier: 'hard', requiredCapability: 70 },
+  ] };
+  const candidates = ['r', 'shared', 'p'].map(id => model(id));
+  const plan = compilePlan({ mode: 'smart_saving', candidates, regular: ['r', 'shared'],
+    primary: ['p', 'shared'], ranking: { strategy: 'domain_balanced' } });
+  const context = { taskProfile, taskProfileVerified: true };
+  const ledger = run(plan, { context });
+  assert.deepEqual(paths(ledger), ['primary/p', 'primary/shared']);
+  for (const position of ledger.positions) {
+    assert.ok(position.reasonCodes.includes('benchmark_primary_fallback'));
+    assert.equal(position.capabilityScore, undefined);
+    assert.equal(position.benchmarkEvidence, undefined);
+  }
+  assert.equal(ledger.ranking.taskProfile.domains[0].requiredCapability, 70);
+  assert.deepEqual(paths(run(plan, { context: { ...context, restrictPrimary: true } })), paths(ledger));
+  for (const [req, facts, reason] of [
+    [{}, { p: { available: false } }, 'route_unavailable'],
+    [{ tools: true }, { p: { tools: false } }, 'tools_unsupported'],
+    [{ contextTokens: 20 }, { p: { contextWindow: 10 }, shared: { contextWindow: 100 } }, 'context_exceeded'],
+    [{ budgetMicros: 1 }, { p: { quoteMicros: 2 }, shared: { quoteMicros: 0 } }, 'budget_exceeded'],
+  ]) {
+    const result = run(plan, { context, req, facts });
+    assert.deepEqual(paths(result), ['primary/shared']);
+    assert.ok(result.exclusions.some(row => row.id === 'p' && row.reason === reason));
+  }
+  for (const ranking of [
+    { qualityFloors: [{ id: 'aa-lcr-v1.1', score: 60 }] },
+    { benchmarkThresholds: [{ id: 'aa-lcr-v1.1', routine: 20, standard: 50, hard: 70 }] },
+  ]) {
+    const strict = compilePlan({ ...plan, ranking: { ...plan.ranking, ...ranking } });
+    assert.deepEqual(ids(run(strict, { context })), []);
+  }
+});
+
+test('benchmark fallback stays in the selected branch, retains variants and never replaces scored routes', () => {
+  const taskProfile = { source: 'model', domains: [
+    { id: 'instruction', weight: 1, essential: true, tier: 'standard', requiredCapability: 50 },
+  ] };
+  const context = { category: 'review', taskProfile, taskProfileVerified: true };
+  const raw = { ...custom(), ranking: { strategy: 'domain_balanced' } };
+  const plan = compilePlan(raw);
+  const variant = { ...model('p-low'), reasoningEffort: 'low' };
+  const facts = { p: { variants: [{ candidate: variant, facts: { available: true } }] } };
+  const fallback = run(plan, { context, facts });
+  assert.deepEqual(paths(fallback), ['primary/p', 'primary/p-low']);
+  assert.ok(fallback.positions.every(p => !p.reasonCodes.includes('task_profile_compares_both_groups')));
+  assert.deepEqual(ids(run(plan, { context: { ...context, category: 'write' } })), []);
+  const scored = compilePlan({ ...raw, candidates: raw.candidates.map(c =>
+    c.id === 'r' ? { ...c, benchmarks: [{ id: 'ifbench', score: 80 }] } : c) });
+  const ranked = run(scored, { context, facts });
+  assert.deepEqual(ids(ranked), ['r']);
+  assert.ok(!ranked.positions[0].reasonCodes.includes('benchmark_primary_fallback'));
+  const fixedPlan = compilePlan(fixed([model('p')], { ranking: raw.ranking }));
+  assert.deepEqual(ids(run(fixedPlan, { context })), []);
+  const freePlan = compilePlan({ mode: 'free_first', candidates: [model('r', { free: true }), model('p')],
+    free: ['r'], primary: ['p'], ranking: raw.ranking });
+  assert.deepEqual(ids(run(freePlan, { context })), []);
+});
+
+test('missing evidence cannot hide a known essential-domain failure regardless of domain order', () => {
+  const candidates = ['r', 'p'].map(id => model(id, { benchmarks: [{ id: 'ifbench', score: 10 }] }));
+  const plan = compilePlan({ mode: 'smart_saving', candidates, regular: ['r'], primary: ['p'],
+    ranking: { strategy: 'domain_balanced' } });
+  const domains = [
+    { id: 'long_document', weight: 1, essential: true, tier: 'hard', requiredCapability: 70 },
+    { id: 'instruction', weight: 1, essential: true, tier: 'standard', requiredCapability: 50 },
+  ];
+  for (const ordered of [domains, domains.slice().reverse()]) {
+    const ledger = run(plan, { context: { taskProfileVerified: true, taskProfile: { source: 'model', domains: ordered } } });
+    assert.deepEqual(ids(ledger), []);
+    assert.ok(ledger.exclusions.every(row => row.reason === 'benchmark_quality_below_floor'));
+  }
+});
+
 test('heuristic benchmark ranking uses available scores without setting an implicit minimum', () => {
   const id = 'frontiercode-aa-2.0';
   const plan = compilePlan(fixed([model('best', { benchmarks: [{ id, score: 49.1 }] }),

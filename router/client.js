@@ -84,6 +84,7 @@ window.__ModuleLoader__.load({
       reason_domain_benchmark: ['Task benchmark used', '已使用任务领域评测'],
       reason_general_benchmark: ['General benchmark used', '已使用通用评测'],
       reason_benchmark_unavailable: ['No comparable benchmark', '未找到可比较的评测'],
+      reason_benchmark_primary_fallback: ['Incomplete benchmark evidence; published primary fallback', '评测证据不足，按发布顺序回退主力组'],
       reason_published_order: ['Published order used', '已按发布顺序选择'],
       reason_quality_order: ['Benchmark score order used', '已按评测分数排序'],
       reason_benchmark_score_missing: ['No score for the selected benchmark', '缺少所选评测的分数'],

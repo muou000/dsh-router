@@ -186,6 +186,34 @@ test('Auto uses one semantic profile for the turn and dispatches a fast model th
   assert.ok(env.receipts[0].exclusions.some(row => row.id === 'r' && row.reason === 'benchmark_quality_below_floor'));
 });
 
+test('Auto uses the published primary path when a classified domain has no benchmark coverage', async () => {
+  const env = lab({
+    plan: smart({
+      regular: ['p'], primary: ['p'],
+      candidates: [{ ...candidate('p'), benchmarks: [{ id: 'frontiercode-aa-2.0', score: 80 }] }],
+      ranking: { strategy: 'domain_balanced' },
+    }),
+    judge: () => ({ domains: [
+      { id: 'coding', weight: 1, essential: true, tier: 'routine', requiredCapability: 20 },
+      { id: 'science', weight: 1, essential: true, tier: 'routine', requiredCapability: 20 },
+    ] }),
+  });
+  const session = env.session();
+  session.start('Implement a solver and explain its scientific assumptions');
+  assert.deepEqual(await session.send(), [data('visible'), finish]);
+  assert.deepEqual(env.executions, ['p']);
+  assert.equal(env.receipts[0].actualGroup, 'primary');
+  assert.ok(env.receipts[0].ranking.positions[0].reasonCodes.includes('benchmark_primary_fallback'));
+  session.accepted({ content: [{ type: 'tool-call', id: 'call', name: 'read', arguments: '{}' }] });
+  session.result();
+  session.closeStep();
+  session.nextStep();
+  await session.send();
+  assert.deepEqual(env.executions, ['p', 'p']);
+  assert.equal(env.decisions.length, 1);
+  assert.equal(env.receipts[1].ranking.taskProfile.source, 'inherited');
+});
+
 test('Auto uses the published primary path when the configured task classifier returns invalid domains', async () => {
   const env = lab({ plan: smart({ ranking: { strategy: 'domain_balanced' } }),
     judge: () => ({ difficulty: 0.3, domains: [{ id: 'unknown', weight: 1, essential: true }] }) });

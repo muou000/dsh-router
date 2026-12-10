@@ -252,13 +252,14 @@ function thresholdFor(board, domain, floors, thresholds) {
 function assessRow(row, domains, floors) {
   const evidence = [];
   let belowThreshold = false;
+  let missingScore = false;
   let weightedLog = 0;
   let thresholdLog = 0;
   let totalWeight = 0;
   for (const { id, essential, weight, tier, board, threshold } of domains) {
     const entry = board && row.benchmarks.get(board.id);
     const capability = capabilityFor(entry, board?.scale);
-    if (capability === undefined) return { reason: 'benchmark_score_missing' };
+    if (capability === undefined) { missingScore = true; continue; }
     const hardFloor = floors.get(board.id);
     if ((essential && threshold && entry.score < threshold.score) || (hardFloor !== undefined && entry.score < hardFloor)) belowThreshold = true;
     weightedLog += weight * Math.log1p(capability);
@@ -272,6 +273,7 @@ function assessRow(row, domains, floors) {
     });
   }
   if (belowThreshold) return { reason: 'benchmark_quality_below_floor' };
+  if (missingScore) return { reason: 'benchmark_score_missing' };
   // Compare shifted geometric means so a domain minimum of zero retains the other requirements.
   if (weightedLog + Number.EPSILON < thresholdLog) return { reason: 'benchmark_quality_below_overall' };
   return {

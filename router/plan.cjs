@@ -229,7 +229,7 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
           ?? (benchmarkRanking ? null : rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap));
         seen.add(candidate.id);
         if (reason) exclusions.push({ id: candidate.id, reason });
-        else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(candidate, facts.benchmarkMatch) : candidate, cost, facts, groupId });
+        else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(candidate, facts.benchmarkMatch) : candidate, cost, facts, groupId, originId: id });
       }
     }
     return rows;
@@ -243,13 +243,27 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
     } else if (benchmarkRanking) {
       const allowPublishedFallback = !context.taskProfileVerified && taskProfile.source === 'heuristic';
       const result = rankByBenchmarks(rows, taskProfile, snapshot.ranking, estimateTaskCosts, allowPublishedFallback);
-      exclusions.push(...result.exclusions);
       ranked = result.rows;
+      // Missing evidence is not a failed score. With no evidence-backed route,
+      // retain the published conservative path, never arbitrary regular models.
+      // Explicit calibration is strict: its missing data must still fail closed.
+      const groupMode = snapshot.mode === 'smart_saving' || snapshot.mode === 'custom_branches';
+      if (!ranked.length && groupMode && context.taskProfileVerified &&
+          !snapshot.ranking.qualityFloors?.length && !snapshot.ranking.benchmarkThresholds?.length) {
+        const primary = selectPath(snapshot, 'primary', category).groups.find(([id]) => id === 'primary')?.[1] ?? [];
+        const missing = new Set(result.exclusions.filter(row => row.reason === 'benchmark_score_missing').map(row => row.id));
+        ranked = rows.filter(row => primary.includes(row.originId) && missing.has(row.candidate.id))
+          .sort((a, b) => primary.indexOf(a.originId) - primary.indexOf(b.originId))
+          .map(row => ({ ...row, groupId: 'primary', metrics: { quality: null,
+            reasonCodes: ['benchmark_unavailable', 'benchmark_primary_fallback', 'published_order'] } }));
+      }
+      const retained = new Set(ranked.map(row => row.candidate.id));
+      exclusions.push(...result.exclusions.filter(row => !retained.has(row.id)));
     } else ranked = rankGroup(rows, strategy, preferredId);
     for (const { candidate, cost, affinity, metrics, groupId, facts } of ranked) {
       const { reasonCodes: scoreReasons = [], ...evidence } = metrics ?? {};
       const reasonCodes = [strategy, ...scoreReasons];
-      if (pooled) reasonCodes.push('task_profile_compares_both_groups');
+      if (pooled && !scoreReasons.includes('benchmark_primary_fallback')) reasonCodes.push('task_profile_compares_both_groups');
       if (cost === null && strategy !== 'manual') reasonCodes.push('cost_unknown');
       if (affinity) { reasonCodes.push('cache_affinity'); affinityApplied = true; }
       candidates.push(candidate);
