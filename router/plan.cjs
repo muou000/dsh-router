@@ -6,6 +6,10 @@ const { quote, estimateTaskCosts } = require('./pricing.cjs');
 const { STRATEGY: DOMAIN_BALANCED, benchmarkFacts, normalizeTaskProfile, rankByBenchmarks } = require('./benchmark-ranking.cjs');
 const { withBenchmarkData } = require('./benchmark-catalog.cjs');
 
+const MAX_PLAN_CANDIDATES = 64;
+const MAX_REASONING_VARIANTS = 8;
+const MAX_EXECUTION_CANDIDATES = MAX_PLAN_CANDIDATES * (1 + MAX_REASONING_VARIANTS);
+
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
 }
@@ -98,7 +102,7 @@ function compilePlan(config) {
   if (config == null) return null;
   record(config, 'plan');
   if (!['fixed_model', 'smart_saving', 'custom_branches', 'free_first'].includes(config.mode)) throw new TypeError('unsupported plan mode');
-  if (!Array.isArray(config.candidates) || !config.candidates.length || config.candidates.length > 64) throw new TypeError('plan requires 1 to 64 candidates');
+  if (!Array.isArray(config.candidates) || !config.candidates.length || config.candidates.length > MAX_PLAN_CANDIDATES) throw new TypeError('plan requires 1 to 64 candidates');
   const candidates = Array.from(config.candidates, candidateOf);
   const ids = new Set();
   const routes = new Set();
@@ -218,14 +222,15 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
   const candidateGroups = groups.map(([groupId, ids]) => {
     const rows = [];
     for (const id of ids) {
-      const candidate = byId.get(id);
-      const facts = catalogFacts.get(id);
-      const cost = facts ? quote(candidate, facts, requirements) : null;
-      const reason = seen.has(id) ? 'duplicate_candidate' : exclusion(candidate, facts, requirements, budget, cost)
-        ?? (benchmarkRanking ? null : rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap));
-      seen.add(id);
-      if (reason) exclusions.push({ id, reason });
-      else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(candidate, facts.benchmarkMatch) : candidate, cost, facts, groupId });
+      const base = { candidate: byId.get(id), facts: catalogFacts.get(id) };
+      for (const { candidate, facts } of [base, ...(benchmarkRanking ? base.facts?.variants ?? [] : [])]) {
+        const cost = facts ? quote(candidate, facts, requirements) : null;
+        const reason = seen.has(candidate.id) ? 'duplicate_candidate' : exclusion(candidate, facts, requirements, budget, cost)
+          ?? (benchmarkRanking ? null : rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap));
+        seen.add(candidate.id);
+        if (reason) exclusions.push({ id: candidate.id, reason });
+        else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(candidate, facts.benchmarkMatch) : candidate, cost, facts, groupId });
+      }
     }
     return rows;
   });
@@ -260,4 +265,4 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
     ranking: { strategy, affinityApplied, ...(taskProfile && { domain, taskProfile }) } });
 }
 
-module.exports = { compilePlan, freezeCandidates, selectedCandidateIds };
+module.exports = { compilePlan, freezeCandidates, selectedCandidateIds, MAX_REASONING_VARIANTS, MAX_EXECUTION_CANDIDATES };

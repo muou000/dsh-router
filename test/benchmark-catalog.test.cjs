@@ -116,6 +116,51 @@ test('Auto fills benchmark data with the captured default effort and preserves p
   assert.equal(records[1].ranking.positions[0].estimatedTaskSeconds, 1);
 });
 
+test('Auto uses measured reasoning variants of one configured model as separate routes', async () => {
+  const catalog = catalogFor([variant('low', 30, 1), variant('high', 50, 60), variant('max', 90, 0.5)]);
+  const plan = {
+    mode: 'fixed_model', regular: ['model'],
+    candidates: [{ id: 'model', provider: 'fixture', model: 'fixture-model', inputModalities: ['text'], contextWindow: 10000 }],
+    ranking: { strategy: 'domain_balanced', benchmarkThresholds: [{ id: benchmarkId, routine: 35, standard: 39, hard: 43 }] },
+  };
+  let compiled = compilePlan(plan);
+  const calls = [], records = [], prepared = [];
+  const llm = {
+    listModels: async () => [{ id: 'fixture-model', provider: 'fixture' }],
+    resolveModelInfo: () => ({ reasoning: { efforts: [{ id: 'low' }, { id: 'high' }] } }),
+    prepareCall: async config => {
+      prepared.push(config.reasoningEffort);
+      return { config, async *stream(request) {
+        calls.push(request.reasoningEffort);
+        yield { type: 'finish', reason: { kind: 'stop' } };
+      } };
+    },
+  };
+  const adapter = createAdapter({ on() {}, llm }, {
+    getPlan: () => compiled, record: async (_id, row) => records.push(row), benchmarkCatalog: catalog,
+  }, { LlmAdapter: class {}, resolveRetryPolicy: value => value });
+  const opts = { provider: 'dsh-router', model: 'auto', sessionId: 'fixture-session',
+    messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '重构代码' }] }] };
+  await Array.fromAsync(adapter.stream(opts));
+  assert.deepEqual(calls, ['high']);
+  assert.deepEqual(prepared, [undefined, 'low', 'high']);
+  assert.equal(records[0].actualRoute.reasoningEffort, 'high');
+  assert.equal(records[0].ranking.positions[0].benchmarkSnapshot.modelId, 'fixture-high');
+
+  compiled = compilePlan({ ...plan, ranking: { strategy: 'domain_balanced',
+    benchmarkThresholds: [{ id: benchmarkId, routine: 20, standard: 20, hard: 20 }] } });
+  await Array.fromAsync(adapter.stream(opts));
+  assert.deepEqual(calls, ['high', 'low']);
+  assert.deepEqual(records[1].ranking.positions.map(row => row.benchmarkSnapshot.modelId), ['fixture-low', 'fixture-high']);
+  assert.equal(records[1].ranking.positions[1].id, records[0].actualCandidate);
+
+  compiled = compilePlan({ ...plan, candidates: [{ ...plan.candidates[0], reasoningEffort: 'low' }], ranking: { strategy: 'domain_balanced' } });
+  prepared.length = 0;
+  await Array.fromAsync(adapter.stream(opts));
+  assert.deepEqual(prepared, ['low']);
+  assert.equal(records[2].actualRoute.reasoningEffort, 'low');
+});
+
 test('an empty snapshot remains unavailable while malformed catalog data is rejected', () => {
   assert.equal(createBenchmarkCatalog({ schemaVersion: 1, capturedAt: null, models: [] }).lookup('a', 'b').status, 'unavailable');
   const model = variant('high', 49, 60);

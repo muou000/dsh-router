@@ -107,7 +107,20 @@ module.exports = async function verifySettings(ctx, root, cold) {
   const second = await sessionController.create({ workspaceId: workspace.workspaceId });
   assert.deepEqual((await sessionController.resolveAgent(second.sessionId)).agent.model.current(), manual);
 
-  await publish(plan, initial.revision);
+  const routingPlan = { mode: 'fixed_model', candidates: [plan.candidates[0]], regular: ['regular'] };
+  for (const [floor, effort] of [[25, 'low'], [40, 'high']]) {
+    await publish({ ...routingPlan, ranking: { strategy: 'domain_balanced', qualityFloors: [{ id: 'frontiercode-aa-2.0', score: floor }] } }, describe().revision);
+    const chunks = await Array.fromAsync(ctx.llm.stream({ ...auto, sessionId, messages: [
+      { id: `effort-fixture-${floor}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '重构代码' }] },
+    ] }));
+    assert.equal(chunks.at(-1).reason.kind, 'stop');
+    assert.equal(chunks.find(chunk => chunk.type === 'text-delta')?.text, effort);
+    const [receipt] = await ctx.typertGateway.invoke({ namespace: 'dshRouterHistory', method: 'read',
+      peer: ctx.connection.browserPeer, args: { agentId: sessionId } });
+    assert.equal(receipt.actualRoute.reasoningEffort, effort);
+    assert.equal(receipt.ranking.positions[0].benchmarkSnapshot.modelId, `acceptance-regular-${effort}`);
+  }
+  await publish(plan, describe().revision);
   const saved = describe();
   assert.ok(saved.revision > initial.revision);
   expectPublished(saved);

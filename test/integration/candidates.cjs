@@ -88,7 +88,8 @@ exports.apply = async function (ctx) {
   });
   const installed = createRequire(path.join(process.env.DSH_INSTALL_DIR, 'package.json'));
   const { LlmAdapter, resolveRetryPolicy } = await import(pathToFileURL(installed.resolve('@deepseek-ai/dsh-llm')).href);
-  const models = ['regular', 'primary', 'judge'].map(id => ({ id, provider, name: `Acceptance ${id}`, inputModalities: ['text'], context: { contextWindow: 100000 } }));
+  const models = ['regular', 'primary', 'judge'].map(id => ({ id, provider, name: `Acceptance ${id}`, inputModalities: ['text'], context: { contextWindow: 100000 },
+    ...(suite === 'settings' && id === 'regular' ? { reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] } } : {}) }));
   class Candidates extends LlmAdapter {
     providerRetryPolicy() { return resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, provider); }
     async listModels() { return models; }
@@ -110,6 +111,7 @@ exports.apply = async function (ctx) {
         yield* text(JSON.stringify(response)); yield stop; return;
       }
       if (options.purpose && options.purpose !== 'main') { yield* text('acceptance'); yield stop; return; }
+      if (suite === 'settings') { yield* text(options.reasoningEffort ?? 'provider-default'); yield stop; return; }
       const turn = turns.get(options.sessionId);
       write({ event: 'call', turn, model, deploymentDefault: ctx.agentDefaultModel.currentSelection() });
       if ((['early', 'free-relay', 'ext-relay'].includes(mode) && model === 'regular') || mode === 'exhausted') { yield failure; return; }

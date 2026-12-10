@@ -1,6 +1,6 @@
 {
   "name": "@muou000/dsh-router",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Session-local automatic model selection for DeepSeek Harness",
   "repository": { "type": "git", "url": "git+https://github.com/muou000/dsh-router.git" },
   "publishConfig": { "access": "public", "registry": "https://registry.npmjs.org/" },

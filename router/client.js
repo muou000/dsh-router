@@ -313,7 +313,7 @@ window.__ModuleLoader__.load({
       candidatesTitle: ['Candidate groups', '候选模型分组'],
       benchmarkSettings: ['Benchmark data', '评测依据'],
       poolTitle: ['Candidate models', '候选模型'],
-      poolHint: ['To change fallback priority, edit the primary group under Grouped selection, then switch back to Intelligent selection before publishing.', '要调整回退顺序，请在「分组选模」中编辑主力组，再切回「智能选模」发布。'],
+      poolHint: ['Choose Automatic reasoning to compare measured levels, or choose a fixed level. To change fallback priority, edit the primary group under Grouped selection, then switch back to Intelligent selection before publishing.', '选择「自动选择思考程度」可比较有评测数据的档位，也可以指定固定档位。若要调整回退顺序，请在「分组选模」中编辑主力组，再切回「智能选模」发布。'],
       poolFallbackAfterPublish: ['The primary group is empty. Publishing will use the candidate list as the fallback order, starting with', '主力组为空。发布后将按候选列表顺序回退，首选模型为'],
       poolEmpty: ['Add at least one candidate model.', '请至少添加一个候选模型。'],
       groupEmpty: ['Add a model to this group.', '请为本组添加模型。'],
@@ -349,6 +349,10 @@ window.__ModuleLoader__.load({
       aaModelIdError: ['Enter at most 256 characters.', '请输入不超过 256 个字符的 ID。'],
       applyAaModelId: ['Check variant', '查询变体'],
       defaultEffort: ['Provider default', '供应商默认'],
+      autoEffort: ['Automatic reasoning', '自动选择思考程度'],
+      aaVariants: ['Matched reasoning levels', '已匹配思考档位'],
+      aaVariantsHint: ['Auto can compare these measured levels when ranking a request.', '智能选模会按当前请求比较这些有评测数据的档位。'],
+      aaOverrideEffortHint: ['A snapshot variant ID or manual benchmark data limits this candidate to its configured level or provider default.', '指定快照变体 ID 或手填评测后，该候选会使用已配置的档位或供应商默认档位。'],
       effortUnavailable: ['Saved effort unavailable', '已保存的推理强度不可用'],
       aaEvidence: ['Artificial Analysis snapshot', 'Artificial Analysis 快照'],
       snapshotChoose: ['Import snapshot JSON', '导入快照 JSON'],
@@ -504,35 +508,36 @@ window.__ModuleLoader__.load({
         reasoning: model.reasoning,
       })));
     }
-    function variantKey(route, catalogRoute) {
-      const effort = route.reasoningEffort ?? catalogRoute?.reasoning?.defaultEffort ?? route.reasoning?.defaultEffort;
-      return JSON.stringify([route.provider, route.model, effort ?? null]);
+    function variantKey(route) {
+      return JSON.stringify([route.provider, route.model, route.reasoningEffort ?? null]);
     }
     function reasoningVariants(route) {
       const efforts = route.reasoning?.efforts ?? [];
-      const options = efforts.map(effort => ({ ...route, reasoningEffort: effort.id }));
-      if (!efforts.some(effort => effort.id === route.reasoning?.defaultEffort)) options.unshift(route);
-      return options;
+      return [route, ...efforts.map(effort => ({ ...route, reasoningEffort: effort.id }))];
     }
-    function modelOptions(groups, available, variants = false) {
+    function effortLabel(route, reasoning, t, automatic) {
+      const id = route.reasoningEffort;
+      const name = effort => reasoning?.efforts?.find(level => level.id === effort)?.name ?? effort;
+      if (id !== undefined) return name(id);
+      if (!reasoning?.efforts?.length) return undefined;
+      if (automatic && !route.aaModelId && !route.benchmarks?.length) return t('autoEffort');
+      const fallback = name(reasoning.defaultEffort);
+      return fallback ? `${fallback} (${t('defaultEffort')})` : t('defaultEffort');
+    }
+    function modelOptions(groups, available, t, variants = false, automatic = false) {
       return groups.flatMap(group => {
         const models = available.filter(route => route.provider === group.id);
         return models.length ? [h('optgroup', { key: group.id, label: group.name }, models.map(route => {
-          const effort = variants && route.reasoningEffort && (route.reasoning?.efforts?.find(level => level.id === route.reasoningEffort)?.name
-            ?? route.reasoningEffort);
+          const effort = variants && effortLabel(route, route.reasoning, t, automatic);
           return option(variants ? variantKey(route) : routeKey(route), [route.modelName, effort].filter(Boolean).join(' · '));
         }))] : [];
       });
     }
-    function routeLabel(route, catalog, t) {
+    function routeLabel(route, catalog, t, automatic = false) {
       const match = catalog.find(item => routeKey(item) === routeKey(route));
       const base = match ? `${match.modelName} · ${match.providerName}` : `${route.model} · ${route.provider}`;
-      const effective = route.reasoningEffort ?? match?.reasoning?.defaultEffort;
-      const selectedEffort = match?.reasoning?.efforts?.find(level => level.id === effective);
-      const effort = selectedEffort?.name ?? effective;
-      const isDefault = route.reasoningEffort === undefined && effective != null;
-      const unavailable = match && route.reasoningEffort && !selectedEffort;
-      return [base, isDefault ? `${effort} (${t('defaultEffort')})` : effort,
+      const unavailable = match && route.reasoningEffort && !match.reasoning?.efforts?.some(level => level.id === route.reasoningEffort);
+      return [base, effortLabel(route, match?.reasoning, t, automatic),
         match ? unavailable && t('effortUnavailable') : t('missing')].filter(Boolean).join(' · ');
     }
     function emptyPlan() {
@@ -656,7 +661,7 @@ window.__ModuleLoader__.load({
       return { ...plan, ranking };
     }
     function reusableCandidate(plan, route) {
-      return plan.candidates.find(item => routeKey(item) === routeKey(route) && variantKey(item, route) === variantKey(route));
+      return plan.candidates.find(item => variantKey(item) === variantKey(route));
     }
     function addToGroup(plan, field, route) {
       const candidate = reusableCandidate(plan, route);
@@ -676,13 +681,10 @@ window.__ModuleLoader__.load({
     }
     function CandidateList({ t, field, plan, change, groups, catalog, canSelect }) {
       const label = t(field ?? 'poolTitle');
+      const automatic = plan.ranking?.strategy === 'domain_balanced';
       const ids = field ? plan[field] : candidatePoolIds(plan);
       const lookup = new Map(plan.candidates.map(candidate => [candidate.id, candidate]));
-      const catalogByRoute = new Map(catalog.map(route => [routeKey(route), route]));
-      const included = new Set(ids.map(id => {
-        const candidate = lookup.get(id);
-        return variantKey(candidate, catalogByRoute.get(routeKey(candidate)));
-      }));
+      const included = new Set(ids.map(id => variantKey(lookup.get(id))));
       const existing = route => reusableCandidate(plan, route);
       const activeIds = new Set(activeCandidates(plan).map(candidate => candidate.id));
       const available = ids.length < 64 ? catalog.flatMap(reasoningVariants).filter(route => !included.has(variantKey(route)) &&
@@ -707,11 +709,11 @@ window.__ModuleLoader__.load({
         h(field ? 'h4' : 'h3', { id: headingId, style: field ? { ...settingsHeading, fontSize: '0.9375rem' } : settingsHeading }, label),
         field ? null : h('p', { style: hintStyle }, t('poolHint')),
         !field && !plan.primary.length && ids.length ? h('p', { role: 'status', style: hintStyle },
-          t('poolFallbackAfterPublish'), ' ', routeLabel(lookup.get(ids[0]), catalog, t)) : null,
+          t('poolFallbackAfterPublish'), ' ', routeLabel(lookup.get(ids[0]), catalog, t, automatic)) : null,
         ids.length ? h(field ? 'ol' : 'ul', { role: field ? undefined : 'list',
           style: { ...stack, gap: 0, paddingInlineStart: field ? 22 : 0, listStyle: field ? undefined : 'none', margin: 0 } }, ids.map((id, index) => {
           const candidate = lookup.get(id);
-          const name = routeLabel(candidate, catalog, t);
+          const name = routeLabel(candidate, catalog, t, automatic);
           const occurrence = occurrences.get(id) ?? 0;
           occurrences.set(id, occurrence + 1);
           return h('li', { key: JSON.stringify([id, occurrence]), style: { paddingBlock: 8, borderBlockEnd: settingsBorder } },
@@ -735,7 +737,7 @@ window.__ModuleLoader__.load({
             const route = available.find(item => variantKey(item) === value);
             if (route) change(addToGroup(plan, field ?? 'regular', route));
           },
-        }, option('', t('choose')), modelOptions(groups, available, true)));
+        }, option('', t('choose')), modelOptions(groups, available, t, true, automatic)));
     }
     const unavailableSnapshot = { status: 'unavailable' };
     function cachedSnapshotLookup(getRemote) {
@@ -767,20 +769,36 @@ window.__ModuleLoader__.load({
         },
       };
     }
-    function useBenchmarkSnapshot(lookup, provider, model, effort, variant) {
-      const queryKey = JSON.stringify([provider, model, effort, variant]);
+    function useBenchmarkSnapshot(lookup, provider, model, effort, variant, extraEfforts) {
+      const effortKey = JSON.stringify(extraEfforts);
+      const queryKey = JSON.stringify([provider, model, effort, variant, effortKey]);
       const [view, setView] = React.useState(null);
       React.useEffect(() => {
         if (!lookup) return;
         let current = true;
-        lookup(provider, model, effort, variant).then(value => {
-          if (current) setView({ queryKey, lookup, value });
-        });
+        const additional = JSON.parse(effortKey);
+        Promise.all([lookup(provider, model, effort, variant), ...additional.map(id => lookup(provider, model, id, ''))])
+          .then(([base, ...matches]) => {
+            if (!current) return;
+            const alternatives = matches.flatMap((match, index) => match.status === 'matched' && match.benchmarks?.length
+              ? [{ effort: additional[index], match }] : []).slice(0, 8); // Matches the Host's per-candidate expansion cap.
+            if (alternatives.length && effort && base.status === 'matched' && base.benchmarks?.length) alternatives.unshift({ effort, match: base });
+            const value = alternatives.length ? { status: 'variants', alternatives } : base;
+            setView({ queryKey, lookup, value });
+          });
         return () => { current = false; };
-      }, [lookup, provider, model, effort, variant, queryKey]);
+      }, [lookup, provider, model, effort, variant, effortKey, queryKey]);
       return view?.queryKey === queryKey && view.lookup === lookup ? view.value : lookup ? { status: 'loading' } : unavailableSnapshot;
     }
-    function SnapshotEvidence({ t, snapshot }) {
+    function SnapshotEvidence({ t, snapshot, reasoning }) {
+      if (snapshot.status === 'variants') {
+        return h('div', { style: stack },
+          h('p', { style: hintStyle }, t('aaVariantsHint')),
+          snapshot.alternatives.map(({ effort, match }) => h('details', { key: effort },
+            h('summary', { style: { cursor: 'pointer', overflowWrap: 'anywhere' } },
+              `${reasoning?.efforts?.find(level => level.id === effort)?.name ?? effort} · ${match.modelId}`),
+            h(SnapshotEvidence, { t, snapshot: match }))));
+      }
       if (snapshot.status !== 'matched') {
         return h('div', { role: 'status', style: hintStyle },
           h('p', { style: hintStyle }, t(`aaLookup_${snapshot.status}`)),
@@ -804,7 +822,7 @@ window.__ModuleLoader__.load({
       }, [invalid]);
       return disclosure;
     }
-    function CandidateEvidence({ t, candidate, catalog, catalogSettled, fields, edit, lookupBenchmark }) {
+    function CandidateEvidence({ t, candidate, candidates, automatic, catalog, catalogSettled, fields, edit, lookupBenchmark }) {
       const invalid = fields && Object.values(fields).some(field => field.error);
       const disclosure = useOpenOnError(invalid);
       const [checkedAlias, setCheckedAlias] = React.useState(null);
@@ -813,9 +831,15 @@ window.__ModuleLoader__.load({
       const checked = aliasEdit && !aliasEdit.error && aliasEdit.text === checkedAlias?.text;
       const displayVariant = checked ? aliasEdit.value ?? '' : storedVariant;
       const catalogRoute = catalog.find(route => routeKey(route) === routeKey(candidate));
-      const effort = candidate.reasoningEffort ?? catalogRoute?.reasoning?.defaultEffort ?? '';
+      const reasoning = catalogRoute?.reasoning;
+      const effort = candidate.reasoningEffort ?? reasoning?.defaultEffort ?? '';
+      const manualBenchmarks = fields?.benchmarks && !fields.benchmarks.error ? fields.benchmarks.value : candidate.benchmarks;
+      const autoReasoning = automatic && !displayVariant && candidate.reasoningEffort === undefined && !manualBenchmarks?.length;
+      const pinned = new Set(candidates.filter(other => routeKey(other) === routeKey(candidate)).map(other => other.reasoningEffort));
+      const extraEfforts = autoReasoning ? (reasoning?.efforts ?? []).map(level => level.id)
+        .filter(id => id !== effort && !pinned.has(id)) : [];
       const needsCatalog = candidate.reasoningEffort === undefined && !catalogRoute && !catalogSettled;
-      const result = useBenchmarkSnapshot(needsCatalog ? undefined : lookupBenchmark, candidate.provider, candidate.model, effort, displayVariant);
+      const result = useBenchmarkSnapshot(needsCatalog ? undefined : lookupBenchmark, candidate.provider, candidate.model, effort, displayVariant, extraEfforts);
       const snapshot = needsCatalog ? { status: 'loading' } : result;
       function input(key, props = {}) {
         const field = fields?.[key];
@@ -825,15 +849,18 @@ window.__ModuleLoader__.load({
           error: field?.error && t(field.error), onChange: text => edit(candidate.id, key, text), ...props });
       }
       return h('details', { ref: disclosure, style: { borderBlockStart: '1px solid var(--dsw-alias-settings-card-stroke)', paddingBlockStart: 8 } },
-        h('summary', { style: { cursor: 'pointer', overflowWrap: 'anywhere' } }, routeLabel(candidate, catalog, t),
+        h('summary', { style: { cursor: 'pointer', overflowWrap: 'anywhere' } }, routeLabel(candidate, catalog, t, autoReasoning),
           invalid ? h('span', { style: alertStyle }, ` · ${t('evidenceInvalid')}`) : null,
-          ['matched', 'missing', 'ambiguous'].includes(snapshot.status)
-            ? h('span', { style: hintStyle }, ` · ${t({ matched: 'aaMatched', missing: 'aaMissing', ambiguous: 'aaAmbiguous' }[snapshot.status])}`) : null),
+          ['matched', 'missing', 'ambiguous', 'variants'].includes(snapshot.status)
+            ? h('span', { style: hintStyle }, ` · ${t({ matched: 'aaMatched', missing: 'aaMissing', ambiguous: 'aaAmbiguous', variants: 'aaVariants' }[snapshot.status])}`,
+              snapshot.status === 'variants' ? ` (${snapshot.alternatives.length})` : null) : null),
         h('div', { style: { ...stack, marginBlockStart: 8 } },
+          automatic && candidate.reasoningEffort === undefined && reasoning?.efforts?.length
+            ? h('p', { style: hintStyle }, t('aaOverrideEffortHint')) : null,
           input('aaModelId', { spellCheck: false, hint: t('aaModelIdHint') }),
           aliasEdit && !checked && !aliasEdit.error && (aliasEdit.value ?? '') !== storedVariant
             ? h('div', null, h(Button, { onClick: () => setCheckedAlias({ text: aliasEdit.text }) }, t('applyAaModelId'))) : null,
-          h(SnapshotEvidence, { t, snapshot }),
+          h(SnapshotEvidence, { t, snapshot, reasoning }),
           input('benchmarks', { multiline: true, rows: 4, spellCheck: false, hint: t('benchmarksHint') }),
           defaultPriceFields.some(key => candidate[key] !== undefined) ? h('p', { style: hintStyle },
             `${t('savedDefaults')}: ${defaultPriceFields.map(key => candidate[key] ?? t('unknown')).join(' / ')}`) : null,
@@ -875,7 +902,7 @@ window.__ModuleLoader__.load({
           candidates.length ? h(React.Fragment, null,
             h('p', { style: hintStyle }, t('benchmarkCoverage')),
             h('p', { style: hintStyle }, t('priceHint'))) : null,
-          candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, catalog, catalogSettled,
+          candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, candidates, automatic: domainBalanced, catalog, catalogSettled,
             fields: rankingEdits.candidates.get(candidate.id), edit: editCandidate, lookupBenchmark })))) : null);
     }
     function PlanFields({ t, plan, change, catalog, ranking, decisionTimeout, editDecisionTimeout }) {
@@ -903,7 +930,7 @@ window.__ModuleLoader__.load({
         decision?.type === 'extension' ? option('extension', t('savedExtension')) : null,
         decision?.type === 'model' && !selectable.some(route => routeKey(route) === decisionValue)
           ? h('option', { value: decisionValue, disabled: true }, routeLabel(decision, routes, t)) : null,
-        modelOptions(catalog.groups, selectable)),
+        modelOptions(catalog.groups, selectable, t)),
         decisionTimeout ? h(DraftField, {
           label: t('decisionTimeout'), value: decisionTimeout.text, onChange: editDecisionTimeout,
           inputMode: 'decimal', placeholder: '5', hint: t('decisionTimeoutHint'),

@@ -1,8 +1,8 @@
 'use strict';
 
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { decide } = require('./decision.cjs');
-const { freezeCandidates, selectedCandidateIds } = require('./plan.cjs');
+const { freezeCandidates, selectedCandidateIds, MAX_REASONING_VARIANTS } = require('./plan.cjs');
 const { STRATEGY: DOMAIN_BALANCED, requestDomain, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 
 const PROVIDER = 'dsh-router';
@@ -244,29 +244,79 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     taskProfileUnavailable: decision.taskProfileUnavailable, restrictPrimary: decision.protected,
     skipTaskProfile: opts.purpose != null && opts.purpose !== 'main' };
   const selected = selectedCandidateIds(plan, decision.group, decision.category, selection);
+  const benchmarkRanking = plan.ranking?.strategy === DOMAIN_BALANCED;
+  const routeKey = (provider, model, effort) => JSON.stringify([provider, model, effort]);
+  const pinnedRoutes = new Set(plan.candidates.filter(candidate => candidate.reasoningEffort !== undefined)
+    .map(({ provider, model, reasoningEffort }) => routeKey(provider, model, reasoningEffort)));
+  const reservedIds = new Set(plan.candidates.map(candidate => candidate.id));
+  function variantId(id, effort) {
+    const label = `${id} · ${effort}`;
+    if (label.length <= 256 && !id.includes(' · ') && !effort.includes(' · ') && !reservedIds.has(label)) {
+      reservedIds.add(label);
+      return label;
+    }
+    for (let counter = 0; ; counter++) {
+      const hash = createHash('sha256').update(JSON.stringify([id, effort, counter])).digest('hex').slice(0, 16);
+      const key = `${id.slice(0, 96)} · ${effort.slice(0, 96)} · ${hash}`;
+      if (!reservedIds.has(key)) {
+        reservedIds.add(key);
+        return key;
+      }
+    }
+  }
   await Promise.all(plan.candidates.filter(c => selected.has(c.id)).map(async candidate => {
-    const { id, provider, model, reasoningEffort } = candidate;
-    facts.set(id, { available: false });
+    const { id, provider, model, reasoningEffort, aaModelId } = candidate;
+    const base = { available: false };
+    facts.set(id, base);
     if (provider === PROVIDER) return;
+    if (!catalogs.has(provider)) catalogs.set(provider, abortable(() => llm.listModels(provider), signal));
+    let member;
     try {
-      if (!catalogs.has(provider)) catalogs.set(provider, abortable(() => llm.listModels(provider), signal));
-      const member = (await catalogs.get(provider)).find(entry => entry.id === model && entry.provider === provider);
-      if (!member) return;
-      const config = { provider, model, reasoningEffort, temperature, maxTokens, stop };
-      const prepared = await abortable(() => llm.prepareCall(config, signal), signal);
-      const executionEffort = prepared.config.reasoningEffort ?? reasoningEffort ?? member.reasoning?.defaultEffort;
-      const benchmarkMatch = plan.ranking?.strategy === DOMAIN_BALANCED
-        ? benchmarks?.lookup(provider, model, executionEffort ?? '', candidate.aaModelId ?? '') : undefined;
-      facts.set(id, { available: true, benchmarkMatch,
-        tools: provider === 'antigravity' ? antigravity?.tools : undefined,
-        inputModalities: supportedModalities(member, prepared),
-        contextWindow: contextWindow(llm, candidate, prepared, images, opts) });
-      calls.set(id, prepared);
+      member = (await catalogs.get(provider)).find(entry => entry.id === model && entry.provider === provider);
     } catch {
       signal.throwIfAborted();
-      // Membership and generation-bound preparation are both required. An
-      // invalid/removed route affects its own eligibility only.
+      return;
     }
+    if (!member) return;
+
+    async function prepare(route) {
+      const config = { provider, model, reasoningEffort: route.reasoningEffort, temperature, maxTokens, stop };
+      try {
+        const call = await abortable(() => llm.prepareCall(config, signal), signal);
+        const effort = call.config.reasoningEffort ?? member.reasoning?.defaultEffort;
+        // Explicit variants must keep their requested effort through preparation.
+        if (route.reasoningEffort !== undefined && call.config.reasoningEffort !== route.reasoningEffort) return null;
+        const benchmarkMatch = benchmarkRanking ? benchmarks?.lookup(provider, model, effort ?? '', aaModelId ?? '') : undefined;
+        calls.set(route.id, call);
+        return { available: true, benchmarkMatch, reasoningEffort: effort,
+          tools: provider === 'antigravity' ? antigravity?.tools : undefined,
+          inputModalities: supportedModalities(member, call),
+          contextWindow: contextWindow(llm, route, call, images, opts) };
+      } catch {
+        signal.throwIfAborted();
+        // Preparation failures exclude only the affected route.
+        return null;
+      }
+    }
+
+    Object.assign(base, await prepare(candidate));
+    if (!benchmarkRanking || selection.skipTaskProfile || decision.taskProfileUnavailable ||
+        reasoningEffort !== undefined || aaModelId !== undefined || candidate.benchmarks?.length || !benchmarks) return;
+    // The Host's listModels entries identify routes but omit reasoning metadata.
+    let modelInfo;
+    try {
+      modelInfo = await abortable(() => llm.resolveModelInfo(provider, model, signal), signal);
+    } catch {
+      signal.throwIfAborted();
+      return;
+    }
+    const efforts = [...new Set(modelInfo.reasoning?.efforts.map(effort => effort.id) ?? [])];
+    const variants = efforts.filter(effort => {
+      if (effort === base.reasoningEffort || pinnedRoutes.has(routeKey(provider, model, effort))) return false;
+      const match = benchmarks.lookup(provider, model, effort);
+      return match.status === 'matched' && match.benchmarks.length > 0;
+    }).slice(0, MAX_REASONING_VARIANTS).map(effort => ({ ...candidate, id: variantId(id, effort), reasoningEffort: effort }));
+    base.variants = await Promise.all(variants.map(async route => ({ candidate: route, facts: await prepare(route) })));
   }));
   return { ledger: freezeCandidates(plan, decision.group, requirements, facts, selection), calls };
 }

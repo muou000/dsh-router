@@ -2,6 +2,7 @@
 const { createHash } = require('node:crypto');
 const { hostRequire, loadHost } = require('./host.cjs');
 const { benchmarkRemote } = require('./benchmark-catalog.cjs');
+const { MAX_EXECUTION_CANDIDATES } = require('./plan.cjs');
 
 const LIMIT = 32;
 const sessionKey = id => createHash('sha256').update(id).digest('hex');
@@ -50,9 +51,9 @@ function recordSchema(z) {
   return z.object({
     requestId: name, turn: z.number().int().nullable(), step: z.number().int().nullable(),
     planDigest: name.nullable(), group: name.nullable(), source: name.nullable(),
-    reasonCodes: z.array(code).max(64), ledger: z.array(name).max(64),
-    exclusions: z.array(z.object({ id: name, reason: code })).max(128),
-    attempts: z.array(z.object({ id: name, outcome: code, code: code.optional() })).max(64),
+    reasonCodes: z.array(code).max(64), ledger: z.array(name).max(MAX_EXECUTION_CANDIDATES),
+    exclusions: z.array(z.object({ id: name, reason: code })).max(2 * MAX_EXECUTION_CANDIDATES),
+    attempts: z.array(z.object({ id: name, outcome: code, code: code.optional() })).max(MAX_EXECUTION_CANDIDATES),
     actualCandidate: name.nullable(), actualRoute: z.object({ provider: name, model: name, reasoningEffort: name.optional() }).nullable().optional(),
     actualGroup: name.nullable().optional(),
     decision: z.object({
@@ -80,7 +81,7 @@ function recordSchema(z) {
         estimatedTaskSeconds: z.number().positive().finite().nullable().optional(), timingBenchmarkId: code.optional(),
         estimatedTaskCostMicros: micros.nullable().optional(), benchmarkEvidence: z.array(benchmarkEvidence).max(6).optional(),
         benchmarkSnapshot: z.object({ modelId: name, date: name, effort: name.optional() }).optional(),
-      })).max(64).optional(),
+      })).max(MAX_EXECUTION_CANDIDATES).optional(),
     }).optional(),
     status: code, responseStarted: z.boolean(),
   });

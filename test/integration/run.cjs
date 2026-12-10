@@ -100,7 +100,7 @@ function prepare(root, env, suite, endpoint) {
     fs.writeFileSync(snapshotPath, JSON.stringify({
       schemaVersion: 1, capturedAt: '2026-12-01T00:00:00.000Z', padding: 'x'.repeat(650000), models: ['low', 'high'].map((effort, index) => ({
         id: `acceptance-regular-${effort}`, modelIds: ['regular'], effort,
-        benchmarks: [{ id: 'frontiercode-aa-2.0', score: 30 + index }],
+        benchmarks: [{ id: 'frontiercode-aa-2.0', score: 30 + index, taskSeconds: 10 + 50 * index, timingMetric: 'aa-benchmark-estimated' }],
       })),
     }));
   }
