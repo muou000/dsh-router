@@ -10,6 +10,10 @@ const MAX_PLAN_CANDIDATES = 64;
 const MAX_REASONING_VARIANTS = 8;
 const MAX_EXECUTION_CANDIDATES = MAX_PLAN_CANDIDATES * (1 + MAX_REASONING_VARIANTS);
 
+function routeKey(candidate, effort = candidate.reasoningEffort) {
+  return JSON.stringify([candidate.provider, candidate.model, effort]);
+}
+
 function record(value, label) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError(`${label} must be an object`);
 }
@@ -108,7 +112,7 @@ function compilePlan(config) {
   const routes = new Set();
   for (const candidate of candidates) {
     if (ids.has(candidate.id)) throw new TypeError(`duplicate candidate id: ${candidate.id}`);
-    const route = JSON.stringify([candidate.provider, candidate.model, candidate.reasoningEffort]);
+    const route = routeKey(candidate);
     if (routes.has(route)) throw new TypeError(`duplicate candidate route: ${candidate.id}`);
     ids.add(candidate.id);
     routes.add(route);
@@ -215,6 +219,7 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
     && (snapshot.mode !== 'custom_branches' || context.preferredCategory === category)
     && (context.preferredPlanDigest === undefined || context.preferredPlanDigest === snapshot.digest);
   const seen = new Set();
+  const admittedRoutes = new Set();
   const candidates = [];
   const positions = [];
   const exclusions = [];
@@ -265,6 +270,14 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
       exclusions.push(...result.exclusions.filter(row => !retained.has(row.id)));
     } else ranked = rankGroup(rows, strategy, preferredId);
     for (const { candidate, cost, affinity, metrics, groupId, facts } of ranked) {
+      // An automatic effort and a pinned one can resolve to the same call.
+      // Keep the first eligible route in actual dispatch order across groups.
+      const route = routeKey(candidate, facts.reasoningEffort);
+      if (admittedRoutes.has(route)) {
+        exclusions.push({ id: candidate.id, reason: 'duplicate_route' });
+        continue;
+      }
+      admittedRoutes.add(route);
       const { reasonCodes: scoreReasons = [], ...evidence } = metrics ?? {};
       const reasonCodes = [strategy, ...scoreReasons];
       if (pooled && !scoreReasons.includes('benchmark_primary_fallback')) reasonCodes.push('task_profile_compares_both_groups');
@@ -284,4 +297,4 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
       ...(appliedMinimums.length && { appliedMinimums }) } });
 }
 
-module.exports = { compilePlan, freezeCandidates, selectedCandidateIds, MAX_REASONING_VARIANTS, MAX_EXECUTION_CANDIDATES };
+module.exports = { compilePlan, freezeCandidates, selectedCandidateIds, routeKey, MAX_REASONING_VARIANTS, MAX_EXECUTION_CANDIDATES };

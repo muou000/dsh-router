@@ -3,7 +3,7 @@
 const { createHash, randomUUID } = require('node:crypto');
 const { decide } = require('./decision.cjs');
 const { bounded, closeStream } = require('./stream.cjs');
-const { freezeCandidates, selectedCandidateIds, MAX_REASONING_VARIANTS } = require('./plan.cjs');
+const { freezeCandidates, selectedCandidateIds, routeKey, MAX_REASONING_VARIANTS } = require('./plan.cjs');
 const { STRATEGY: DOMAIN_BALANCED, requestDomain, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 
 const PROVIDER = 'dsh-router';
@@ -231,9 +231,8 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     skipTaskProfile: opts.purpose != null && opts.purpose !== 'main' };
   const selected = selectedCandidateIds(plan, decision.group, decision.category, selection);
   const benchmarkRanking = plan.ranking?.strategy === DOMAIN_BALANCED;
-  const routeKey = (provider, model, effort) => JSON.stringify([provider, model, effort]);
   const pinnedRoutes = new Set(plan.candidates.filter(candidate => candidate.reasoningEffort !== undefined)
-    .map(({ provider, model, reasoningEffort }) => routeKey(provider, model, reasoningEffort)));
+    .map(candidate => routeKey(candidate)));
   const reservedIds = new Set(plan.candidates.map(candidate => candidate.id));
   function variantId(id, effort) {
     const label = `${id} · ${effort}`;
@@ -298,7 +297,7 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     }
     const efforts = [...new Set(modelInfo.reasoning?.efforts.map(effort => effort.id) ?? [])];
     const variants = efforts.filter(effort => {
-      if (effort === base.reasoningEffort || pinnedRoutes.has(routeKey(provider, model, effort))) return false;
+      if (effort === base.reasoningEffort || pinnedRoutes.has(routeKey(candidate, effort))) return false;
       const match = benchmarks.lookup(provider, model, effort);
       return match.status === 'matched' && match.benchmarks.length > 0;
     }).slice(0, MAX_REASONING_VARIANTS).map(effort => ({ ...candidate, id: variantId(id, effort), reasoningEffort: effort }));
@@ -352,11 +351,11 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalo
     preferredCandidateId: ledger.ranking.affinityApplied ? affinity?.candidateId ?? null : null };
   summary.actualGroup = null;
   if (!ledger.candidates.length) { summary.status = 'no_eligible_candidates'; yield failure('NO_ELIGIBLE'); return; }
-  for (const candidate of ledger.candidates) {
+  for (const [index, candidate] of ledger.candidates.entries()) {
     signal.throwIfAborted();
     const call = calls.get(candidate.id);
     summary.actualCandidate = candidate.id;
-    summary.actualGroup = ledger.positions.find(position => position.id === candidate.id).group;
+    summary.actualGroup = ledger.positions[index].group;
     summary.actualRoute = routeOf(call.config);
     const attempt = { id: candidate.id, outcome: 'failed' };
     summary.attempts.push(attempt);

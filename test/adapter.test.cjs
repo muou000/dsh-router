@@ -88,6 +88,21 @@ test('direct Primary cannot fall back to Regular on exhaustion',async()=>{
   assert.equal(out.at(-1).reason.failure.code,'CANDIDATES_EXHAUSTED');assert.deepEqual(r.calls.map(c=>c.model),['p']);
 });
 
+test('a default effort that resolves to a pinned route is only tried once across groups', async () => {
+  const snapshot = planOf({
+    candidates: [candidate('r'), candidate('p', { model: 'r', reasoningEffort: 'low' }), candidate('backup')],
+    primary: ['p', 'backup'],
+  });
+  const r = setup({ snapshot, members: ['r', 'backup'],
+    metadata: { r: { config: { provider: 'models', model: 'r', reasoningEffort: 'low' } } },
+    run: async function* ({ model }) { yield model === 'r' ? frame('SERVER') : end; },
+  });
+  assert.deepEqual(await r.send(r.begin()), [end]);
+  assert.deepEqual(r.calls.map(c => c.model), ['r', 'backup']);
+  assert.deepEqual(r.records[0].exclusions, [{ id: 'p', reason: 'duplicate_route' }]);
+  assert.equal(r.records[0].actualGroup, 'primary');
+});
+
 test('empty catalog / missing plan are distinct zero-attempt outcomes',async()=>{
   for(const [config,code] of [[{members:[]},'NO_ELIGIBLE'],[{snapshot:null},'PLAN_MISSING']]) {
     const r=setup(config);assert.equal((await r.send(r.begin()))[0].reason.failure.code,code);
