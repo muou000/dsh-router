@@ -5,7 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import benchmarkRanking from '../router/benchmark-ranking.cjs';
-import { effortSuffix } from './aa-effort.mjs';
+import { effortSuffix, micros } from './aa-values.mjs';
 
 const apiOrigin = 'https://artificialanalysis.ai';
 const apiPath = '/api/v2/language/models';
@@ -80,12 +80,6 @@ function modelIdentity(row, alias) {
   }
   if (modelIds.size > 64) throw new TypeError(`Too many aliases for ${id}`);
   return { id, name, slug, modelIds: [...modelIds].sort(sorted), effort: alias?.effort ?? explicitEffort };
-}
-
-function asMicros(usd) {
-  if (!Number.isFinite(usd) || usd < 0) return undefined;
-  const micros = Math.round(usd * 1_000_000);
-  return Number.isSafeInteger(micros) && (usd === 0 || micros > 0) ? micros : undefined;
 }
 
 function indexVersionOf(reported, confirmed) {
@@ -176,7 +170,7 @@ export function convertLanguageModels(pages, { indexVersion, aliases = {}, measu
         indexScore.taskSeconds = time;
         indexScore.timingMetric = 'aa-index-estimated';
       }
-      const cost = asMicros(row.artificial_analysis_intelligence_index_cost?.cost_per_task?.total_cost);
+      const cost = micros(row.artificial_analysis_intelligence_index_cost?.cost_per_task?.total_cost);
       if (cost !== undefined) indexScore.taskCostMicros = cost;
       discoveredFields.set(combinedId, indexField);
       benchmarks.push(indexScore);
@@ -189,8 +183,8 @@ export function convertLanguageModels(pages, { indexVersion, aliases = {}, measu
       benchmarks.push({ id, score });
     }
     const { pricing } = row;
-    const inputPriceMicrosPerMillion = asMicros(pricing?.price_1m_input_tokens);
-    const outputPriceMicrosPerMillion = asMicros(pricing?.price_1m_output_tokens);
+    const inputPriceMicrosPerMillion = micros(pricing?.price_1m_input_tokens);
+    const outputPriceMicrosPerMillion = micros(pricing?.price_1m_output_tokens);
     const model = { ...identity, benchmarks: benchmarks.sort((a, b) => sorted(a.id, b.id)) };
     if (inputPriceMicrosPerMillion !== undefined) model.inputPriceMicrosPerMillion = inputPriceMicrosPerMillion;
     if (outputPriceMicrosPerMillion !== undefined) model.outputPriceMicrosPerMillion = outputPriceMicrosPerMillion;

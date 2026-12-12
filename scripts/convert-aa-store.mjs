@@ -5,7 +5,7 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpat
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { effortKey, effortSuffix } from './aa-effort.mjs';
+import { effortKey, effortSuffix, micros } from './aa-values.mjs';
 
 const MAX_POINTER_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -168,12 +168,6 @@ function readAliases(path) {
   const aliases = json(readBounded(realpathSync(resolve(path)), MAX_MANIFEST_BYTES), 'aliases');
   if (!isObject(aliases)) fail('Aliases must be an object keyed by exact AA model ID');
   return aliases;
-}
-function micros(value) {
-  if (!number(value) || value < 0) return undefined;
-  const result = Math.round(value * 1_000_000);
-  if (!Number.isSafeInteger(result) || (value > 0 && result === 0)) return undefined;
-  return result;
 }
 function optionalValue(obj, path) {
   return path.split('.').reduce((value, key) => value?.[key], obj);

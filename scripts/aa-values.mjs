@@ -1,3 +1,10 @@
+export function micros(usd) {
+  if (!Number.isFinite(usd) || usd < 0) return undefined;
+  const result = Math.round(usd * 1_000_000);
+  // Zero means confirmed free, never a rounded-down positive price.
+  return Number.isSafeInteger(result) && (usd === 0 || result > 0) ? result : undefined;
+}
+
 const labels = new Map([
   ['none', 'none'], ['non-reasoning', 'none'], ['non-thinking', 'none'], ['no-thinking', 'none'], ['off', 'none'],
   ['minimal', 'minimal'], ['low', 'low'], ['medium', 'medium'], ['high', 'high'],
