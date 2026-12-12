@@ -119,7 +119,7 @@ function turnTracker(ctx) {
         break;
     }
   });
-  ctx.on('session/closed', session => { active.delete(session.id); completed.delete(session.id); });
+  ctx.on('session/disposed', session => { active.delete(session.id); completed.delete(session.id); });
   return active;
 }
 

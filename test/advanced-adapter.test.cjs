@@ -35,7 +35,7 @@ function lab({plan=smart(), judge=()=>answer, execute=async function*(){yield da
     }
     function result(id='call') {const m={role:'tool',id:`t${number}-${step}`,source:{kind:'tool',callId:id},toolCallId:id,content:[{type:'text',text:'MUST OMIT tool output'}]};messages.push(m);emit('tool/result',{turn:number,step,message:m});}
     function done(reason='completed'){emit('step/end',{turn:number,step});emit('turn/end',{turn:number,reason:{kind:reason}});}
-    const api={start,accepted,done,nextStep,result,emit,messages,closeStep(){emit('step/end',{turn:number,step});},
+    const api={start,accepted,done,nextStep,result,emit,messages,dispose(){handlers.get('session/disposed')(host);},closeStep(){emit('step/end',{turn:number,step});},
       send(extra={}){return Array.fromAsync(adapter.stream({provider:'dsh-router',model:'auto',sessionId:id,messages, ...extra}));}};
     sessions.set(id,api);return api;
   }
@@ -68,6 +68,19 @@ for(const guard of ['unsettled transport','aborted turn','interrupted assistant'
     assert.equal(r.decision.protection,false);assert.equal(r.actualCandidate,'r');
   });
 }
+
+test('disposing a session clears both active and completed turn evidence for that ID', async () => {
+  const env = lab(), active = env.session('active'), completed = env.session('completed');
+  active.start();
+  completed.start(); await completed.send(); completed.accepted(); completed.done();
+  completed.dispose(); active.dispose();
+  await active.send();
+  assert.equal(env.receipts.at(-1).turn, null);
+  assert.equal(env.receipts.at(-1).step, null);
+  completed.start(); await completed.send();
+  assert.equal(env.decisions.at(-1).preceding_stage, null);
+  assert.equal(env.receipts.at(-1).decision.protection, false);
+});
 
 test('accepted tool continuation inherits group and prefers the previously successful fallback binding',async()=>{
   const env=lab({plan:smart({ranking:{strategy:'manual',cacheAffinity:true}}),execute:async function*(opts){if(opts.model==='r')yield limited;else yield finish;}}),s=env.session();
