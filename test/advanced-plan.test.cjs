@@ -134,6 +134,19 @@ test('cache affinity only reuses an eligible candidate in the selected group and
   assert.throws(() => reused.positions[0].reasonCodes.pop(),TypeError);
 });
 
+test('affinity breaks exact ties without overriding a quality or price advantage', () => {
+  const context = { preferredCandidateId: 'prior', preferredGroup: 'regular' };
+  for (const ranking of [{ strategy: 'quality_first' }, { strategy: 'cheapest_with_rating_guard', anchor: 'best', maxQualityGap: 55 }]) {
+    const best = model('best', { quality: 95, quoteMicros: 1 });
+    for (const [quality, quoteMicros, preferred] of [[40, 1, false], [95, 2, false], [95, undefined, false], [95, 1, true]]) {
+      const plan = compilePlan(fixed([best, model('prior', { quality, quoteMicros })], { ranking: { ...ranking, cacheAffinity: true } }));
+      const result = run(plan, { context });
+      assert.equal(ids(result)[0], preferred ? 'prior' : 'best');
+      assert.equal(result.ranking.affinityApplied, preferred);
+    }
+  }
+});
+
 test('published branch identifiers meet the HiRoute v1 category contract', () => {
   const base = custom();
   const withId = id => ({...base, branches: [base.branches[0], {...base.branches[1], id}]});

@@ -1,7 +1,6 @@
 'use strict';
 
 const { STRATEGY: DOMAIN_BALANCED, normalizeBenchmarkPolicy } = require('./benchmark-ranking.cjs');
-const { quote } = require('./pricing.cjs');
 const STRATEGIES = ['manual', 'quality_first', 'cheapest_with_rating_guard', DOMAIN_BALANCED];
 
 function quality(value, label) {
@@ -72,7 +71,8 @@ function rankGroup(rows, strategy, preferredId) {
   });
   if (preferredId !== undefined) {
     const index = rows.findIndex(row => row.candidate.id === preferredId);
-    if (index >= 0) {
+    // Affinity is a tie-breaker, not permission to bypass quality or cost.
+    if (index >= 0 && (strategy === 'manual' || (rows[index].candidate.quality === rows[0].candidate.quality && rows[index].cost === rows[0].cost))) {
       const [row] = rows.splice(index, 1);
       row.affinity = true;
       rows.unshift(row);
@@ -81,4 +81,4 @@ function rankGroup(rows, strategy, preferredId) {
   return rows;
 }
 
-module.exports = { quality, normalizeRanking, rankingExclusion, rankGroup, quote };
+module.exports = { quality, normalizeRanking, rankingExclusion, rankGroup };
