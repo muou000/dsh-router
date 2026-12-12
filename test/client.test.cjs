@@ -18,6 +18,21 @@ const add = (plan, model) => client.addCandidate(plan, undefined, route(model));
 const publish = (plan, edits = client.emptyRankingEdits) => structuredClone(
   client.planToPublish(plan, key => key, client.rankingEditsFor(plan, edits)));
 
+test('a snapshot change reported by another client refreshes cached matches only once', async () => {
+  let count = 0;
+  const cache = client.cachedSnapshotLookup(Promise.resolve({ lookup: async () => ({ ok: true, value: { score: ++count } }) }));
+  const read = () => cache.lookup('fixture', 'model', '', '');
+  cache.observeStatus({ importedAt: null });
+  const first = await read();
+  cache.observeStatus({ importedAt: null });
+  assert.strictEqual(await read(), first);
+  cache.observeStatus({ importedAt: '2026-12-12T00:00:00.000Z' });
+  assert.equal((await read()).score, 2);
+  cache.observeStatus({ importedAt: '2026-12-12T00:00:00.000Z' });
+  assert.equal((await read()).score, 2);
+  assert.equal(cache.getSnapshot(), 1);
+});
+
 test('publishing the same pool incrementally retains every primary fallback', () => {
   const first = add(client.emptyPlan(), 'A');
   const next = publish(add(publish(first), 'B'));

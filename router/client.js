@@ -755,6 +755,7 @@ window.__ModuleLoader__.load({
       const snapshots = new Map();
       const listeners = new Set();
       let revision = 0;
+      let importedAt;
       return {
         lookup(provider, model, effort, variant) {
           const key = JSON.stringify([provider, model, effort, variant]);
@@ -773,6 +774,11 @@ window.__ModuleLoader__.load({
         },
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
         getSnapshot() { return revision; },
+        observeStatus(status, force = false) {
+          const changed = importedAt !== undefined && importedAt !== status.importedAt;
+          importedAt = status.importedAt;
+          if (force || changed) this.invalidate();
+        },
         invalidate() {
           snapshots.clear();
           revision++;
@@ -1063,6 +1069,7 @@ window.__ModuleLoader__.load({
         Promise.resolve().then(getStatus).then(response => {
           if (!current) return;
           if (response?.ok && ['empty', 'available'].includes(response.value?.status)) {
+            benchmarkCache.observeStatus(response.value);
             setStatus({ value: response.value, loading: false, error: null });
           } else {
             setStatus(previous => ({ ...previous, loading: false, error: snapshotError(response?.error?.code, true) }));
@@ -1071,7 +1078,7 @@ window.__ModuleLoader__.load({
           if (current) setStatus(previous => ({ ...previous, loading: false, error: 'snapshotUnavailable' }));
         });
         return () => { current = false; };
-      }, [getStatus, revision]);
+      }, [benchmarkCache, getStatus, revision]);
       async function selectFile(event) {
         const input = event.currentTarget;
         const file = input.files?.[0];
@@ -1105,7 +1112,7 @@ window.__ModuleLoader__.load({
           }
           const response = await importSnapshot(json);
           if (response?.ok && response.value?.status === 'imported') {
-            benchmarkCache.invalidate();
+            benchmarkCache.observeStatus(response.value, true);
             if (request.current === token) {
               setStatus({ value: response.value, loading: false, error: null });
               show('snapshotImported');
