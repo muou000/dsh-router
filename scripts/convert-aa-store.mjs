@@ -5,6 +5,7 @@ import { constants, closeSync, fstatSync, lstatSync, openSync, readSync, realpat
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { effortKey, effortSuffix } from './aa-effort.mjs';
 
 const MAX_POINTER_BYTES = 64 * 1024;
 const MAX_MANIFEST_BYTES = 1024 * 1024;
@@ -65,14 +66,6 @@ const scoreFields = [
   ['vials', 'vials-aa', 'proportion'],
   ['briefcaseBreakdown.overall.elo', 'aa-briefcase-v1.1', 'elo'],
 ];
-const effortLabels = new Map([
-  ['none', 'none'], ['non-reasoning', 'none'], ['non-thinking', 'none'], ['no-thinking', 'none'], ['off', 'none'],
-  ['minimal', 'minimal'], ['low', 'low'], ['medium', 'medium'], ['high', 'high'],
-  ['xhigh', 'xhigh'], ['x-high', 'xhigh'], ['extra-high', 'xhigh'], ['max', 'max'],
-  ['thinking', 'thinking'], ['reasoning', 'reasoning'],
-]);
-const effortKey = value => isName(value) ? effortLabels.get(value.toLowerCase().replaceAll(' ', '-')) : undefined;
-
 // Reject links at every relative input component. Never open a path from the
 // manifest until both its spelling and its components have been checked.
 function safeInput(root, parts) {
@@ -182,15 +175,6 @@ function micros(value) {
   if (!Number.isSafeInteger(result) || (value > 0 && result === 0)) return undefined;
   return result;
 }
-function hasExtraQualifier(name, sourceEffort) {
-  if (!isName(name)) return true;
-  const match = /\(([^()]*)\)$/u.exec(name);
-  if (!match) return false;
-  // A second parenthesized suffix can identify a fallback or other variant.
-  if (/\([^()]*\)\s*$/u.test(name.slice(0, match.index))) return true;
-  const label = effortKey(match[1].trim());
-  return !label || !sourceEffort || label !== sourceEffort;
-}
 function optionalValue(obj, path) {
   return path.split('.').reduce((value, key) => value?.[key], obj);
 }
@@ -218,7 +202,8 @@ function recordsFor(models, facts, snapshotId) {
     seen.add(idKey);
     const effort = effortKey(identity.effort_slug);
     const release = isName(identity.release_slug) ? identity.release_slug : undefined;
-    const extraQualifier = hasExtraQualifier(raw.name, effort);
+    const suffix = effortSuffix(raw.name);
+    const extraQualifier = suffix.qualified || (suffix.effort !== undefined && suffix.effort !== effort);
     const hasUnrecognizedEffort = identity.effort_slug != null && !effort;
     records.push({ raw, fact, effort, release, extraQualifier, hasUnrecognizedEffort });
   }

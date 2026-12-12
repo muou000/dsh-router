@@ -5,6 +5,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import benchmarkRanking from '../router/benchmark-ranking.cjs';
+import { effortSuffix } from './aa-effort.mjs';
 
 const apiOrigin = 'https://artificialanalysis.ai';
 const apiPath = '/api/v2/language/models';
@@ -52,13 +53,6 @@ const scoreFields = new Map([
   ['vials_aa', ['vials-aa', 100]],
 ]);
 
-const effortLabels = new Map([
-  ['none', 'none'], ['non-reasoning', 'none'], ['non-thinking', 'none'], ['no-thinking', 'none'], ['off', 'none'],
-  ['minimal', 'minimal'], ['low', 'low'], ['medium', 'medium'], ['high', 'high'],
-  ['xhigh', 'xhigh'], ['x-high', 'xhigh'], ['extra-high', 'xhigh'], ['max', 'max'],
-  ['thinking', 'thinking'], ['reasoning', 'reasoning'],
-]);
-
 const isRecord = value => value != null && typeof value === 'object' && !Array.isArray(value);
 const hasText = value => typeof value === 'string' && value.trim() === value && value.length > 0 && value.length <= 256;
 const sorted = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -66,18 +60,15 @@ const sorted = (a, b) => a < b ? -1 : a > b ? 1 : 0;
 function modelIdentity(row, alias) {
   const { id, name, slug } = row;
   if (![id, name, slug].every(hasText)) throw new TypeError('Language model data is missing a valid id, name or slug');
-  const suffix = /\(([^()]*)\)$/u.exec(name)?.[1];
-  const labels = suffix?.split(',').map(label => label.trim().toLowerCase());
-  const explicitEffort = labels && effortLabels.get(labels[0]);
-  const qualified = labels?.length > 1 || (suffix && !explicitEffort);
+  const { effort: explicitEffort, slug: label, qualified } = effortSuffix(name);
   // Keep the exact row identity and display name. An unqualified slug could select
   // an unintended fallback variant when the official name has extra qualifiers.
   const modelIds = new Set([id, name]);
   if (!qualified) modelIds.add(slug);
-  if (labels?.length === 1 && explicitEffort) {
-    const effortSuffix = `-${labels[0]}`;
-    if (slug.length > effortSuffix.length && slug.toLowerCase().endsWith(effortSuffix)) {
-      modelIds.add(slug.slice(0, -effortSuffix.length));
+  if (!qualified && explicitEffort) {
+    const suffix = `-${label}`;
+    if (slug.length > suffix.length && slug.toLowerCase().endsWith(suffix)) {
+      modelIds.add(slug.slice(0, -suffix.length));
     }
   }
   if (alias) {
@@ -94,7 +85,7 @@ function modelIdentity(row, alias) {
 function asMicros(usd) {
   if (!Number.isFinite(usd) || usd < 0) return undefined;
   const micros = Math.round(usd * 1_000_000);
-  return Number.isSafeInteger(micros) ? micros : undefined;
+  return Number.isSafeInteger(micros) && (usd === 0 || micros > 0) ? micros : undefined;
 }
 
 function indexVersionOf(reported, confirmed) {

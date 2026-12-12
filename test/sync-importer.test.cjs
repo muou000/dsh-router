@@ -31,6 +31,21 @@ function fixture(t) {
   return { input, aliases, measurements, output, run };
 }
 
+test('qualified model variants require explicit aliases and tiny positive prices are not free', async () => {
+  const { convertLanguageModels } = await import('../scripts/sync-artificial-analysis.mjs');
+  for (const name of ['Fixture (Fallback) (High)', 'Fixture (High, Fallback)']) {
+    const data = [{ id: 'variant-id', name, slug: 'fixture-high', evaluations: {},
+      pricing: { price_1m_input_tokens: 0.0000001, price_1m_output_tokens: 0 } }];
+    const page = { tier: 'pro', intelligence_index_version: 5, data };
+    const [row] = convertLanguageModels([page]).models;
+    assert.deepEqual(row.modelIds, [name, 'variant-id']);
+    assert.equal(row.inputPriceMicrosPerMillion, undefined);
+    assert.equal(row.outputPriceMicrosPerMillion, 0);
+    const aliases = { 'variant-id': { modelIds: ['fixture'] } };
+    assert.ok(convertLanguageModels([page], { aliases }).models[0].modelIds.includes('fixture'));
+  }
+});
+
 test('snapshot import does not overwrite original inputs or an existing output', t => {
   const f = fixture(t);
   for (const target of [f.input, f.aliases, f.measurements]) {

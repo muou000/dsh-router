@@ -27,6 +27,7 @@
     "icon.svg",
     "cordis.patch.yml",
     "scripts/sync-artificial-analysis.mjs",
+    "scripts/aa-effort.mjs",
     "scripts/convert-aa-store.mjs",
     "examples/plan.json",
     "examples/advanced-plan.json",
