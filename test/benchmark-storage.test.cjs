@@ -33,6 +33,7 @@ test('snapshot import is immediately usable, durable, idempotent and restored on
   const store = snapshotStore(f.table);
   assert.deepEqual(store.getStatus(), { status: 'empty', modelCount: 0, capturedAt: null, importedAt: null });
   assert.equal(lookup(store).status, 'unavailable');
+  await rejectsCode(store.importSnapshot(undefined), 'dsh-router/snapshot-invalid');
   const result = await store.importSnapshot(snapshot());
   assert.equal(result.status, 'imported');
   assert.equal(result.modelCount, 1);
@@ -43,6 +44,7 @@ test('snapshot import is immediately usable, durable, idempotent and restored on
   const row = captured.lookup('provider', 'fixture', 'high');
   assert.ok(Object.isFrozen(captured) && Object.isFrozen(row) && Object.isFrozen(row.benchmarks) && Object.isFrozen(row.benchmarks[0]));
   assert.deepEqual(await store.importSnapshot(snapshot()), result);
+  assert.strictEqual(store.snapshot(), captured);
   assert.equal(f.writes(), 1);
   await store.close();
   const reopened = snapshotStore(f.table);

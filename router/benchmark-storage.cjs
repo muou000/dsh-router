@@ -47,9 +47,9 @@ function snapshotStore(table, logger) {
   }
 
   async function performImport(json) {
+    // The current bytes have already passed validation and indexing.
+    if (typeof json === 'string' && current.json === json) return { ...current.status, status: 'imported' };
     const prepared = prepareSnapshot(json);
-    // Re-importing the same file does not rewrite durable state or change its date.
-    if (current.json === json) return { ...current.status, status: 'imported' };
     const importedAt = new Date().toISOString();
     const status = Object.freeze({ status: 'available', modelCount: prepared.modelCount,
       capturedAt: prepared.capturedAt, importedAt });
@@ -64,8 +64,7 @@ function snapshotStore(table, logger) {
     if (closed || pending) throw new SnapshotError(UNAVAILABLE);
     const write = performImport(json);
     pending = write;
-    write.then(() => { if (pending === write) pending = undefined; }, () => { if (pending === write) pending = undefined; });
-    return write;
+    return write.finally(() => { pending = undefined; });
   }
 
   return {
