@@ -231,7 +231,8 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     skipTaskProfile: opts.purpose != null && opts.purpose !== 'main' };
   const selected = selectedCandidateIds(plan, decision.group, decision.category, selection);
   const benchmarkRanking = plan.ranking?.strategy === DOMAIN_BALANCED;
-  const pinnedRoutes = new Set(plan.candidates.filter(candidate => candidate.reasoningEffort !== undefined)
+  const candidates = plan.candidates.filter(candidate => selected.has(candidate.id));
+  const pinnedRoutes = new Set(candidates.filter(candidate => candidate.reasoningEffort !== undefined)
     .map(candidate => routeKey(candidate)));
   const reservedIds = new Set(plan.candidates.map(candidate => candidate.id));
   function variantId(id, effort) {
@@ -249,7 +250,7 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
       }
     }
   }
-  await Promise.all(plan.candidates.filter(c => selected.has(c.id)).map(async candidate => {
+  await Promise.all(candidates.map(async candidate => {
     const { id, provider, model, reasoningEffort, aaModelId } = candidate;
     const base = { available: false };
     facts.set(id, base);
@@ -286,7 +287,8 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
 
     Object.assign(base, await prepare(candidate));
     if (!benchmarkRanking || selection.skipTaskProfile || decision.taskProfileUnavailable ||
-        reasoningEffort !== undefined || aaModelId !== undefined || candidate.benchmarks?.length || !benchmarks) return;
+        reasoningEffort !== undefined || aaModelId !== undefined || candidate.benchmarks?.length || !benchmarks ||
+        base.benchmarkMatch?.status === 'unavailable') return;
     // The Host's listModels entries identify routes but omit reasoning metadata.
     let modelInfo;
     try {

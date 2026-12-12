@@ -161,6 +161,32 @@ test('Auto uses measured reasoning variants of one configured model as separate 
   assert.equal(records[2].actualRoute.reasoningEffort, 'low');
 });
 
+test('only selected bindings reserve efforts and empty catalogs skip effort discovery', async () => {
+  const candidate = { provider: 'fixture', model: 'fixture-model', inputModalities: ['text'], contextWindow: 10000 };
+  const plan = compilePlan({ mode: 'custom_branches', defaultBranch: 'code',
+    candidates: [{ ...candidate, id: 'auto' }, { ...candidate, id: 'pinned', reasoningEffort: 'high' }],
+    branches: [{ id: 'code', description: 'Coding', regular: ['auto'] },
+      { id: 'other', description: 'Other', regular: ['pinned'] }],
+    ranking: { strategy: 'domain_balanced', benchmarkThresholds: [{ id: benchmarkId, routine: 35, standard: 39, hard: 43 }] },
+  });
+  const calls = [];
+  let discoveries = 0;
+  const llm = {
+    listModels: async () => [{ provider: candidate.provider, id: candidate.model }],
+    resolveModelInfo() { discoveries++; return { reasoning: { efforts: [{ id: 'high' }] } }; },
+    prepareCall: async config => ({ config, async *stream() {
+      calls.push(config.reasoningEffort);
+      yield { type: 'finish', reason: { kind: 'stop' } };
+    } }),
+  };
+  for (const models of [[], [variant('high', 50, 1)]]) {
+    const adapter = createAdapter({ on() {}, llm }, { getPlan: () => plan, benchmarkCatalog: catalogFor(models) }, { LlmAdapter: class {} });
+    await Array.fromAsync(adapter.stream({ messages: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'code' }] }] }));
+  }
+  assert.equal(discoveries, 1);
+  assert.deepEqual(calls, ['high']);
+});
+
 test('an empty snapshot remains unavailable while malformed catalog data is rejected', () => {
   assert.equal(createBenchmarkCatalog({ schemaVersion: 1, capturedAt: null, models: [] }).lookup('a', 'b').status, 'unavailable');
   const model = variant('high', 49, 60);
