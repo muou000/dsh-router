@@ -11,7 +11,7 @@ const source = readFileSync(require.resolve('../router/client.js'), 'utf8');
 const definitions = source.match(/const ns = [\s\S]*?(?=return \{\s+inject:)/);
 assert.ok(definitions, 'expected the DSH client factory declarations');
 const client = runInNewContext(definitions[0] + `
-  ({ emptyPlan, addCandidate, planToPublish, rankingEditsFor, emptyRankingEdits, cachedSnapshotLookup })`);
+  ({ emptyPlan, addCandidate, planToPublish, rankingEditsFor, emptyRankingEdits, cachedSnapshotLookup, previewEfforts })`);
 
 const route = model => ({ provider: 'fixture', model });
 const add = (plan, model) => client.addCandidate(plan, undefined, route(model));
@@ -31,6 +31,26 @@ test('a snapshot change reported by another client refreshes cached matches only
   cache.observeStatus({ importedAt: '2026-12-12T00:00:00.000Z' });
   assert.equal((await read()).score, 2);
   assert.equal(cache.getSnapshot(), 1);
+});
+
+test('first status load invalidates lookups that started before it', async () => {
+  let score = 1;
+  const cache = client.cachedSnapshotLookup(Promise.resolve({ lookup: async () => ({ ok: true, value: { score } }) }));
+  const read = () => cache.lookup('fixture', 'model', '', '');
+  assert.equal((await read()).score, 1);
+  score = 2;
+  cache.observeStatus({ importedAt: '2026-12-12T01:00:00.000Z' });
+  assert.equal((await read()).score, 2);
+});
+
+test('a primary preview includes efforts pinned only in the regular group', () => {
+  const auto = { ...route('A'), id: 'auto' };
+  const pinned = { ...route('A'), id: 'pinned', reasoningEffort: 'high' };
+  const plan = { candidates: [auto, pinned], regular: ['pinned'], primary: ['auto'] };
+  const reasoning = { efforts: [{ id: 'low' }, { id: 'high' }] };
+  assert.deepEqual(client.previewEfforts(plan, auto, reasoning, 'low'), ['high']);
+  plan.primary.push('pinned');
+  assert.deepEqual(client.previewEfforts(plan, auto, reasoning, 'low'), []);
 });
 
 test('publishing the same pool incrementally retains every primary fallback', () => {

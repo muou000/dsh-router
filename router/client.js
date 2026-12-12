@@ -792,7 +792,7 @@ window.__ModuleLoader__.load({
         subscribe(listener) { listeners.add(listener); return () => listeners.delete(listener); },
         getSnapshot() { return revision; },
         observeStatus(status, force = false) {
-          const changed = importedAt !== undefined && importedAt !== status.importedAt;
+          const changed = snapshots.size > 0 && importedAt !== status.importedAt;
           importedAt = status.importedAt;
           if (force || changed) this.invalidate();
         },
@@ -856,7 +856,14 @@ window.__ModuleLoader__.load({
       }, [invalid]);
       return disclosure;
     }
-    function CandidateEvidence({ t, candidate, candidates, automatic, catalog, catalogSettled, fields, edit, lookupBenchmark }) {
+    function previewEfforts(plan, candidate, reasoning, effort) {
+      // A primary candidate may execute without any regular bindings present.
+      const group = plan.primary.includes(candidate.id) ? plan.primary : candidatePoolIds(plan);
+      const pinned = new Set(plan.candidates.filter(other => group.includes(other.id) && routeKey(other) === routeKey(candidate))
+        .map(other => other.reasoningEffort));
+      return (reasoning?.efforts ?? []).map(level => level.id).filter(id => id !== effort && !pinned.has(id));
+    }
+    function CandidateEvidence({ t, candidate, plan, automatic, catalog, catalogSettled, fields, edit, lookupBenchmark }) {
       const invalid = fields && Object.values(fields).some(field => field.error);
       const disclosure = useOpenOnError(invalid);
       const [checkedAlias, setCheckedAlias] = React.useState(null);
@@ -869,9 +876,7 @@ window.__ModuleLoader__.load({
       const effort = candidate.reasoningEffort ?? reasoning?.defaultEffort ?? '';
       const manualBenchmarks = fields?.benchmarks && !fields.benchmarks.error ? fields.benchmarks.value : candidate.benchmarks;
       const autoReasoning = automatic && !displayVariant && candidate.reasoningEffort === undefined && !manualBenchmarks?.length;
-      const pinned = new Set(candidates.filter(other => routeKey(other) === routeKey(candidate)).map(other => other.reasoningEffort));
-      const extraEfforts = autoReasoning ? (reasoning?.efforts ?? []).map(level => level.id)
-        .filter(id => id !== effort && !pinned.has(id)) : [];
+      const extraEfforts = autoReasoning ? previewEfforts(plan, candidate, reasoning, effort) : [];
       const needsCatalog = candidate.reasoningEffort === undefined && !catalogRoute && !catalogSettled;
       const result = useBenchmarkSnapshot(needsCatalog ? undefined : lookupBenchmark, candidate.provider, candidate.model, effort, displayVariant, extraEfforts);
       const snapshot = needsCatalog ? { status: 'loading' } : result;
@@ -936,7 +941,7 @@ window.__ModuleLoader__.load({
           candidates.length ? h(React.Fragment, null,
             h('p', { style: hintStyle }, t('benchmarkCoverage')),
             h('p', { style: hintStyle }, t('priceHint'))) : null,
-          candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, candidates, automatic: domainBalanced, catalog, catalogSettled,
+          candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, plan, automatic: domainBalanced, catalog, catalogSettled,
             fields: rankingEdits.candidates.get(candidate.id), edit: editCandidate, lookupBenchmark })))) : null);
     }
     function PlanFields({ t, plan, change, catalog, ranking, decisionTimeout, editDecisionTimeout }) {
