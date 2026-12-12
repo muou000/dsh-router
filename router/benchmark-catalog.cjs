@@ -87,7 +87,14 @@ function createBenchmarkCatalog(snapshot) {
       return row && (!effort || (row.effort && effortKey(row.effort) === effort)) ? row : missing;
     }
     const choices = byAlias.get(model) ?? [...(byRelease.get(releaseAlias(model)) ?? [])];
-    if (!effort && choices.length > 1) return ambiguous(choices);
+    if (!effort && choices.length > 1) {
+      // Auto effort (unspecified): prefer a single explicit default row if the
+      // release carries one (a non-reasoning, effort-less record). Otherwise the
+      // effort genuinely matters, so report the candidates instead of guessing.
+      const defaults = choices.filter(row => !row.effort && !unknownEfforts.has(row));
+      if (defaults.length === 1) return defaults[0];
+      return ambiguous(choices);
+    }
     const valid = choices.filter(row => row.effort ? effortKey(row.effort) === effort : !effort && !unknownEfforts.has(row));
     if (valid.length === 1) return valid[0];
     if (valid.length) return ambiguous(valid);
