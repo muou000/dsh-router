@@ -308,6 +308,9 @@ window.__ModuleLoader__.load({
       poolFallback: ['Primary fallback order', '主力回退顺序'],
       poolEmpty: ['Add at least one candidate model.', '请至少添加一个候选模型。'],
       groupEmpty: ['Add a model to this group.', '请为本组添加模型。'],
+      ratings: ['Quality ratings (0–100)', '质量评分（0–100）'],
+      anchor: ['Quality anchor', '质量锚点'],
+      ratingError: ['Enter a rating from 0 to 100.', '请填写 0 到 100 之间的评分。'],
       regular: ['Regular models', '常规模型'],
       primary: ['Primary models', '主力模型'],
       groupHint: ['Add at least one model to each group. List order determines grouped selection and fallback priority.', '每组至少添加一个模型。列表顺序用于分组选模和故障回退。'],
@@ -612,6 +615,8 @@ window.__ModuleLoader__.load({
     }
     function rankingEditsFor(plan, edits) {
       const domainBalanced = plan?.ranking?.strategy === 'domain_balanced';
+      const scored = ['quality_first', 'cheapest_with_rating_guard'].includes(plan?.ranking?.strategy);
+      const ratings = new Map();
       const benchmarkSettings = domainBalanced ? Object.fromEntries(benchmarkSettingKeys.map(key => [key,
         editedField(edits[key], plan.ranking[key], key + 'Error', text => readBenchmarkEntries(text, benchmarkSettingValidation[key]),
           value => JSON.stringify(value, null, 2)),
@@ -622,7 +627,15 @@ window.__ModuleLoader__.load({
       const candidates = new Map();
       for (const candidate of plan ? activeCandidates(plan) : []) {
         const raw = Object.hasOwn(edits.candidates, candidate.id) ? edits.candidates[candidate.id] : {};
-        if (!Object.keys(raw).length) continue;
+        if (scored) {
+          const text = raw.quality ?? String(candidate.quality ?? '');
+          const value = Number(text.trim().replace(',', '.'));
+          const valid = /^(?:\d+|\d*[.,]\d+)$/.test(text.trim()) && value <= 100;
+          ratings.set(candidate.id, { text, value, error: !valid });
+          invalid ||= !valid;
+          dirty ||= raw.quality !== undefined && value !== candidate.quality;
+        }
+        if (!candidateFields.some(key => Object.hasOwn(raw, key))) continue;
         dirty = true;
         const fields = {};
         for (const key of candidateFields) {
@@ -643,7 +656,7 @@ window.__ModuleLoader__.load({
         }
         candidates.set(candidate.id, fields);
       }
-      return { domainBalanced, benchmarkSettings, benchmarkSettingsDirty, candidates, invalid, dirty };
+      return { domainBalanced, benchmarkSettings, benchmarkSettingsDirty, candidates, ratings, invalid, dirty };
     }
     function withRankingStrategy(plan, strategy, original) {
       if (strategy === (original?.strategy ?? 'manual')) return { ...plan, ranking: original };
@@ -948,6 +961,15 @@ window.__ModuleLoader__.load({
           h('div', { style: settingsGrid }, ['regular', 'primary'].map(field => h(CandidateList, {
             ...candidateListProps, key: field, field,
           })))),
+        ranking.rankingEdits.ratings.size ? h('section', { style: stack },
+          h('h3', { style: settingsHeading }, t('ratings')),
+          h('div', { style: metricGrid }, activeCandidates(plan).map(candidate => {
+            const field = ranking.rankingEdits.ratings.get(candidate.id);
+            const label = routeLabel(candidate, routes, t);
+            return h(DraftField, { key: candidate.id, inputMode: 'decimal', value: field.text,
+              label: candidate.id === plan.ranking.anchor ? `${label} · ${t('anchor')}` : label,
+              error: field.error && t('ratingError'), onChange: text => ranking.editCandidate(candidate.id, 'quality', text) });
+          }))) : null,
         h(BenchmarkFields, { t, plan, catalog: routes, catalogSettled: catalog.status !== 'loading', ...ranking }));
     }
     // DSH rc.5 drops the Host transform callback when serializing the Config
@@ -997,6 +1019,8 @@ window.__ModuleLoader__.load({
         }
       }
       const candidates = activeCandidates(plan).map(({ tools, ...candidate }) => {
+        const rating = rankingEdits.ratings.get(candidate.id);
+        if (rating) candidate.quality = rating.value;
         const fields = rankingEdits.candidates.get(candidate.id);
         for (const [key, { value }] of Object.entries(fields ?? {})) {
           if (value === undefined) delete candidate[key];

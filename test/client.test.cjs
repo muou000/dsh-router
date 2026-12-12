@@ -38,3 +38,18 @@ test('adding a pooled candidate preserves a custom fallback order and explicit g
   assert.deepEqual(grouped.primary, [...plan.primary, next.regular.at(-1)]);
   assert.equal(grouped.candidates.length, 3);
 });
+
+test('scored strategies require editable ratings, including an anchor outside the groups', () => {
+  for (const ranking of [{ strategy: 'quality_first' }, { strategy: 'cheapest_with_rating_guard', anchor: 'anchor' }]) {
+    const plan = publish(add(client.emptyPlan(), 'A'));
+    plan.ranking = ranking;
+    if (ranking.anchor) plan.candidates.push({ ...route('anchor'), id: 'anchor' });
+    const edit = quality => ({ candidates: { 'candidate-1': { quality }, anchor: { quality: '0' } } });
+    for (const bad of ['', '-1', '101', 'NaN']) assert.throws(() => publish(plan, edit(bad)), /rankingInvalid/);
+    if (ranking.anchor) assert.throws(() => publish(plan, { candidates: { 'candidate-1': { quality: '95' } } }), /rankingInvalid/);
+    const saved = compilePlan(publish(plan, edit('90,5')));
+    assert.equal(saved.candidates[0].quality, 90.5);
+    if (ranking.anchor) assert.equal(saved.candidates[1].quality, 0);
+    assert.equal(freezeCandidates(saved, 'primary', {}, new Map([['candidate-1', { available: true }]])).candidates.length, 1);
+  }
+});
