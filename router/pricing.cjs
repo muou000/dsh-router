@@ -36,7 +36,10 @@ function fixedQuote(candidate, facts) { return facts.quoteMicros ?? candidate.qu
 function quote(candidate, facts, request, includeListed = false) {
   const fixed = fixedQuote(candidate, facts);
   if (fixed !== undefined) return Number.isSafeInteger(fixed) && fixed >= 0 ? BigInt(fixed) : null;
-  return atRates(rates(candidate, includeListed), request);
+  // prepareCall can materialize a different default cap for each candidate.
+  return atRates(rates(candidate, includeListed), {
+    inputTokens: request.inputTokens, outputTokens: request.outputTokens ?? facts.outputTokens,
+  });
 }
 
 function estimateAtBenchmarkRates({ candidate, facts }, measurement) {

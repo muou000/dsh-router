@@ -274,7 +274,7 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
         if (route.reasoningEffort !== undefined && call.config.reasoningEffort !== route.reasoningEffort) return null;
         const benchmarkMatch = benchmarkRanking ? benchmarks?.lookup(provider, model, effort ?? '', aaModelId ?? '') : undefined;
         calls.set(route.id, call);
-        return { available: true, benchmarkMatch, reasoningEffort: effort,
+        return { available: true, benchmarkMatch, reasoningEffort: effort, outputTokens: call.config.maxTokens,
           tools: provider === 'antigravity' ? antigravity?.tools : undefined,
           inputModalities: supportedModalities(member, call),
           contextWindow: contextWindow(llm, route, call, images, opts) };

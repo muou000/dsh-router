@@ -132,6 +132,21 @@ test('image bytes do not consume text reservation; route-specific visual tokens 
   await r.send(opts); assert.deepEqual(r.records[0].ledger,['p']);assert.deepEqual(r.records[0].exclusions,[{id:'r',reason:'context_exceeded'}]);
 });
 
+test('a hard budget uses the prepared output limit of each route, never an assumed default', async () => {
+  const priced = id => candidate(id, { inputPriceMicrosPerMillion: 0, outputPriceMicrosPerMillion: 1_000_000 });
+  const snapshot = planOf({ budgetMicros: 10, candidates: ['r', 'p'].map(priced) });
+  const prepared = (model, maxTokens) => ({ config: { provider: 'models', model, maxTokens } });
+  const r = setup({ snapshot, metadata: { r: prepared('r', 11), p: prepared('p', 10) } });
+  await r.send(r.begin());
+  assert.deepEqual(r.records[0].exclusions, [{ id: 'r', reason: 'budget_exceeded' }]);
+  assert.equal(r.records[0].ranking.positions[0].costMicros, '10');
+  assert.equal(r.calls[0].maxTokens, 10);
+  const unknown = setup({ snapshot });
+  await unknown.send(unknown.begin());
+  assert.equal(unknown.calls.length, 0);
+  assert.deepEqual(unknown.records[0].exclusions.map(row => row.reason), ['quote_unknown', 'quote_unknown']);
+});
+
 test('candidate streams receive the concrete prepared config and only transferable message data',async()=>{
   const r=setup({run:async function*(){yield {...end,replayState:{response:{token:'private'}}};}});
   const opts=r.begin();opts.wrapperField='private';opts.reasoningEffort='virtual-effort';
