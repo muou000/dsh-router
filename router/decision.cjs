@@ -1,5 +1,6 @@
 'use strict';
 const { classify } = require('./classify.cjs');
+const { bounded, closeStream } = require('./stream.cjs');
 const { STRATEGY: DOMAIN_BALANCED, TASK_DOMAINS, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 const { projectDecision } = require('./decision-context.cjs');
 const { benchmarkGuidance } = require('./benchmark-guidance.cjs');
@@ -91,17 +92,6 @@ function reduceExtension(plan, answer, preceding) {
     score:null, digest:plan.digest, pSimple:null, competence, applicability:null, protected:false, assessmentEligible, decisionFallback:null };
 }
 
-// Timebox even a DSH adapter which disregards cancellation. The child receives
-// the same signal and the late promise has a rejection observer.
-function bounded(signal, run) {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once:true });
-    Promise.resolve().then(() => { signal.throwIfAborted(); return run(); }).then(resolve, reject)
-      .finally(() => signal.removeEventListener('abort', abort));
-  });
-}
 async function modelCall(llm, config, payload, signal) {
   const profiled = Object.hasOwn(payload, 'task_profile_domains');
   const request = { provider:config.provider, model:config.model, maxTokens:profiled ? 1536 : 512 };
@@ -135,7 +125,7 @@ async function modelCall(llm, config, payload, signal) {
       }
     }
   } finally {
-    if (iter.return) void Promise.resolve().then(() => iter.return()).catch(() => {});
+    closeStream(iter);
   }
 }
 

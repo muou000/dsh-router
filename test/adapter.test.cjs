@@ -68,6 +68,20 @@ test('a retryable throw advances; unknown provider failures are terminal and red
   assert.equal(r.calls.length,2);assert.doesNotMatch(JSON.stringify([output,r.records]),/API_KEY_SECRET|secret text/);
 });
 
+test('closing a stream cannot override success or prevent pre-output failover', async () => {
+  const closed = [];
+  const r = setup({ run: async function* ({ model }) {
+    try { yield model === 'r' ? frame('RATE_LIMIT') : end; }
+    finally { closed.push(model); throw Error('provider cleanup failed'); }
+  } });
+  assert.deepEqual(await r.send(r.begin()), [end]);
+  assert.deepEqual(closed, ['r', 'p']);
+  assert.deepEqual(r.records[0].attempts, [
+    { id: 'r', outcome: 'failed', code: 'RATE_LIMIT' }, { id: 'p', outcome: 'success' },
+  ]);
+  assert.equal(r.records[0].status, 'success');
+});
+
 test('direct Primary cannot fall back to Regular on exhaustion',async()=>{
   const r=setup({run:async function*(){yield frame('SERVER');}});
   const out=await r.send(r.begin('修改跨模块功能'));assert.deepEqual(r.records[0].ledger,['p']);

@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID } = require('node:crypto');
 const { decide } = require('./decision.cjs');
+const { bounded, closeStream } = require('./stream.cjs');
 const { freezeCandidates, selectedCandidateIds, MAX_REASONING_VARIANTS } = require('./plan.cjs');
 const { STRATEGY: DOMAIN_BALANCED, requestDomain, normalizeTaskProfile } = require('./benchmark-ranking.cjs');
 
@@ -19,18 +20,6 @@ function failureCode(error) {
 
 function failure(code) {
   return { type: 'finish', reason: { kind: code === 'ABORTED' ? 'aborted' : 'error', failure: { code, message: `DSH Router: ${code}` } } };
-}
-
-// Some catalog implementations do not accept a signal. Release the request even
-// when discovery hangs. The outstanding promise has a rejection observer.
-function abortable(op, signal) {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    Promise.resolve().then(() => { signal.throwIfAborted(); return op(); }).then(resolve, reject)
-      .finally(() => signal.removeEventListener('abort', abort));
-  });
 }
 
 // Retain only event offsets and routing identities between turns. Read text again from
@@ -266,7 +255,7 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     const base = { available: false };
     facts.set(id, base);
     if (provider === PROVIDER) return;
-    if (!catalogs.has(provider)) catalogs.set(provider, abortable(() => llm.listModels(provider), signal));
+    if (!catalogs.has(provider)) catalogs.set(provider, bounded(signal, () => llm.listModels(provider)));
     let member;
     try {
       member = (await catalogs.get(provider)).find(entry => entry.id === model && entry.provider === provider);
@@ -279,7 +268,7 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     async function prepare(route) {
       const config = { provider, model, reasoningEffort: route.reasoningEffort, temperature, maxTokens, stop };
       try {
-        const call = await abortable(() => llm.prepareCall(config, signal), signal);
+        const call = await bounded(signal, () => llm.prepareCall(config, signal));
         const effort = call.config.reasoningEffort ?? member.reasoning?.defaultEffort;
         // Explicit variants must keep their requested effort through preparation.
         if (route.reasoningEffort !== undefined && call.config.reasoningEffort !== route.reasoningEffort) return null;
@@ -302,7 +291,7 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     // The Host's listModels entries identify routes but omit reasoning metadata.
     let modelInfo;
     try {
-      modelInfo = await abortable(() => llm.resolveModelInfo(provider, model, signal), signal);
+      modelInfo = await bounded(signal, () => llm.resolveModelInfo(provider, model, signal));
     } catch {
       signal.throwIfAborted();
       return;
@@ -376,7 +365,7 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalo
     try {
       iterator = call.stream(candidateRequest(opts, call, signal))[Symbol.asyncIterator]();
       while (true) {
-        const item = await abortable(() => iterator.next(), signal);
+        const item = await bounded(signal, () => iterator.next());
         signal.throwIfAborted();
         if (item.done) break;
         const chunk = item.value;
@@ -398,13 +387,7 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalo
     } catch (error) {
       code = failureCode(error);
     } finally {
-      if (iterator?.return) {
-        // On abort the provider sees the same signal. A misbehaving provider
-        // must not hold the terminal cancellation or the deadline hostage.
-        const closed = Promise.resolve().then(() => iterator.return());
-        if (signal.aborted) closed.catch(() => {});
-        else await abortable(() => closed, signal);
-      }
+      closeStream(iterator);
     }
     if (signal.aborted) signal.throwIfAborted();
     attempt.code = code;
