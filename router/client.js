@@ -313,6 +313,7 @@ window.__ModuleLoader__.load({
       poolEmpty: ['Add at least one candidate model.', '请至少添加一个候选模型。'],
       groupEmpty: ['Add a model to this group.', '请为本组添加模型。'],
       ratings: ['Quality ratings (0–100)', '质量评分（0–100）'],
+      unrated: ['Excluded: no rating', '未评分，运行时排除'],
       anchor: ['Quality anchor', '质量锚点'],
       ratingError: ['Enter a rating from 0 to 100.', '请填写 0 到 100 之间的评分。'],
       regular: ['Regular models', '常规模型'],
@@ -632,12 +633,12 @@ window.__ModuleLoader__.load({
       for (const candidate of plan ? activeCandidates(plan) : []) {
         const raw = Object.hasOwn(edits.candidates, candidate.id) ? edits.candidates[candidate.id] : {};
         if (scored) {
-          const text = raw.quality ?? String(candidate.quality ?? '');
-          const value = Number(text.trim().replace(',', '.'));
-          const valid = /^(?:\d+|\d*[.,]\d+)$/.test(text.trim()) && value <= 100;
-          ratings.set(candidate.id, { text, value, error: !valid });
-          invalid ||= !valid;
-          dirty ||= raw.quality !== undefined && value !== candidate.quality;
+          const field = editedField(raw.quality, candidate.quality, 'ratingError', text =>
+            /^(?:\d+|\d*[.,]\d+)(?:e[+-]?\d+)?$/i.test(text) ? Number(text.replace(',', '.')) : null);
+          if (field.value !== undefined && (!Number.isFinite(field.value) || field.value < 0 || field.value > 100)) field.error = 'ratingError';
+          ratings.set(candidate.id, field);
+          invalid ||= Boolean(field.error);
+          dirty ||= raw.quality !== undefined && field.value !== candidate.quality;
         }
         if (!candidateFields.some(key => Object.hasOwn(raw, key))) continue;
         dirty = true;
@@ -659,6 +660,18 @@ window.__ModuleLoader__.load({
           if (field.error) invalid = true;
         }
         candidates.set(candidate.id, fields);
+      }
+      if (scored) {
+        // Legacy pools may contain unscored candidates. Only require a usable
+        // rating in the pool and, for guarded pricing, a rated anchor.
+        const pool = candidatePoolIds(plan);
+        const hasRating = pool.some(id => Number.isFinite(ratings.get(id)?.value));
+        for (const [id, field] of ratings) {
+          if (field.value === undefined && (!hasRating || id === plan.ranking.anchor)) {
+            field.error = 'ratingError';
+            invalid = true;
+          }
+        }
       }
       return { domainBalanced, benchmarkSettings, benchmarkSettingsDirty, candidates, ratings, invalid, dirty };
     }
@@ -978,7 +991,8 @@ window.__ModuleLoader__.load({
             const label = routeLabel(candidate, routes, t);
             return h(DraftField, { key: candidate.id, inputMode: 'decimal', value: field.text,
               label: candidate.id === plan.ranking.anchor ? `${label} · ${t('anchor')}` : label,
-              error: field.error && t('ratingError'), onChange: text => ranking.editCandidate(candidate.id, 'quality', text) });
+              hint: !field.error && field.value === undefined ? t('unrated') : undefined,
+              error: field.error && t(field.error), onChange: text => ranking.editCandidate(candidate.id, 'quality', text) });
           }))) : null,
         h(BenchmarkFields, { t, plan, catalog: routes, catalogSettled: catalog.status !== 'loading', ...ranking }));
     }
@@ -1030,7 +1044,7 @@ window.__ModuleLoader__.load({
       }
       const candidates = activeCandidates(plan).map(({ tools, ...candidate }) => {
         const rating = rankingEdits.ratings.get(candidate.id);
-        if (rating) candidate.quality = rating.value;
+        if (rating?.value !== undefined) candidate.quality = rating.value;
         const fields = rankingEdits.candidates.get(candidate.id);
         for (const [key, { value }] of Object.entries(fields ?? {})) {
           if (value === undefined) delete candidate[key];

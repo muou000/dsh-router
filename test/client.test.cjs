@@ -54,6 +54,22 @@ test('adding a pooled candidate preserves a custom fallback order and explicit g
   assert.equal(grouped.candidates.length, 3);
 });
 
+test('existing partially rated pools stay editable without silently rating unknown candidates', () => {
+  const plan = publish(add(add(client.emptyPlan(), 'A'), 'B'));
+  plan.ranking = { strategy: 'quality_first' };
+  assert.throws(() => publish(plan), /rankingInvalid/);
+  plan.candidates[1].quality = 90;
+  plan.decision = { type: 'model', provider: 'fixture', model: 'judge', timeoutMs: 3000 };
+  const saved = client.planToPublish(plan, key => key, client.rankingEditsFor(plan, client.emptyRankingEdits), { value: 4000 });
+  assert.equal(saved.decision.timeoutMs, 4000);
+  assert.equal(Object.hasOwn(saved.candidates[0], 'quality'), false);
+  const compiled = compilePlan(saved);
+  const facts = new Map(compiled.candidates.map(c => [c.id, { available: true }]));
+  const result = freezeCandidates(compiled, 'primary', {}, facts);
+  assert.deepEqual(result.candidates.map(c => c.model), ['B']);
+  assert.equal(result.exclusions[0].reason, 'quality_unknown');
+});
+
 test('scored strategies require editable ratings, including an anchor outside the groups', () => {
   for (const ranking of [{ strategy: 'quality_first' }, { strategy: 'cheapest_with_rating_guard', anchor: 'anchor' }]) {
     const plan = publish(add(client.emptyPlan(), 'A'));
@@ -63,6 +79,8 @@ test('scored strategies require editable ratings, including an anchor outside th
     for (const bad of ['', '-1', '101', 'NaN']) assert.throws(() => publish(plan, edit(bad)), /rankingInvalid/);
     if (ranking.anchor) assert.throws(() => publish(plan, { candidates: { 'candidate-1': { quality: '95' } } }), /rankingInvalid/);
     const saved = compilePlan(publish(plan, edit('90,5')));
+    const small = publish(plan, edit('0.0000001'));
+    assert.equal(publish(small).candidates[0].quality, 1e-7);
     assert.equal(saved.candidates[0].quality, 90.5);
     if (ranking.anchor) assert.equal(saved.candidates[1].quality, 0);
     assert.equal(freezeCandidates(saved, 'primary', {}, new Map([['candidate-1', { available: true }]])).candidates.length, 1);
