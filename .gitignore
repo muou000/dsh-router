@@ -1,3 +1,10 @@
 # Benchmark snapshots are private data imported through Settings.
 /router/data/
 /aa-router-snapshot*.json
+
+# Local tool indexes, scratch worktrees, research checkouts and package previews.
+/.agents/worktrees/
+/.codegraph/
+/.dsh/
+/.research/
+/muou000-dsh-router-*.tgz
