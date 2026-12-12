@@ -64,6 +64,10 @@ function formatHistory(records, lang) {
         const facts = [...(p.reasonCodes || [])];
         if (p.quality != null) facts.push(`quality=${p.quality}`);
         if (p.costMicros != null) facts.push(`quoteMicros=${p.costMicros}`);
+        if (p.benchmarkSnapshot) {
+          const { modelId, effort, date } = p.benchmarkSnapshot;
+          facts.push(`snapshot=${modelId}${effort ? `/${effort}` : ''}@${date}`);
+        }
         if (p.benchmarkId) facts.push(p.benchmarkScore == null ? p.benchmarkId : `${p.benchmarkId}=${p.benchmarkScore}`);
         if (p.qualityFloor != null) facts.push(`qualityFloor=${p.qualityFloor}`);
         if (p.requiredCapability != null) facts.push(`requiredCapability=${p.requiredCapability}`);

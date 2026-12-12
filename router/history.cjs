@@ -13,7 +13,12 @@ const sessionKey = id => createHash('sha256').update(id).digest('hex');
 function historyTable(table, schema) {
   const pending = new Map();
   function readHistory(id) {
-    return structuredClone(table.get(sessionKey(id))?.records ?? []);
+    const records = structuredClone(table.get(sessionKey(id))?.records ?? []);
+    // A duplicate group reference is not an excluded model. Keep the raw receipt intact.
+    for (const row of records) {
+      if (row.exclusions?.length) row.exclusions = row.exclusions.filter(item => item.reason !== 'duplicate_candidate');
+    }
+    return records;
   }
   function record(id, summary) {
     if (typeof id !== 'string' || !id.length) throw new TypeError('A session id is required');

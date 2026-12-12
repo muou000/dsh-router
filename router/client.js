@@ -39,6 +39,8 @@ window.__ModuleLoader__.load({
       protection: ['Historical protection applied', '已启用历史低分保护'],
       ranking: ['Ranking', '排序'], preferred: ['Preferred candidate ID', '优先候选 ID'],
       quality: ['Quality', '质量评分'], cost: ['Quote (microunits)', '报价（微单位）'],
+      snapshotModel: ['Snapshot model ID', '快照模型 ID'], snapshotDate: ['Snapshot date', '快照日期'],
+      reason_duplicate_route: ['Same resolved route', '实际路由相同'],
       strategy_domain_balanced: ['Domain-balanced', '领域均衡'],
       domain: ['Task domain', '任务领域'],
       domain_medical_records: ['Medical records', '医疗病历'], domain_professional_pdf: ['Professional PDFs', '专业 PDF'],
@@ -157,7 +159,9 @@ window.__ModuleLoader__.load({
               render: item => h(React.Fragment, null, h('code', null, item.id), ` ≥ ${item.score}`) }) : null) }));
     }
     function CandidateBenchmarkHistory({ t, position }) {
+      const snapshot = position.benchmarkSnapshot;
       const facts = [[t('capabilityScore'), position.capabilityScore], [t('requiredCapability'), position.requiredCapability],
+        [t('snapshotModel'), snapshot?.modelId], [t('effort'), snapshot?.effort], [t('snapshotDate'), snapshot?.date],
         [t('estimatedTaskSeconds'), position.estimatedTaskSeconds], [t('estimatedTaskCost'), position.estimatedTaskCostMicros],
         [t('timingBenchmarkId'), position.timingBenchmarkId && h('code', null, position.timingBenchmarkId)],
         [t('benchmarkId'), position.benchmarkId && h('code', null, position.benchmarkId)],
@@ -192,7 +196,7 @@ window.__ModuleLoader__.load({
         h(HistoryItems, { label: t('candidates'), items: row.ledger, ordered: true, render: id => h('code', null, id) }),
         h(HistoryItems, { label: t('excluded'), items: row.exclusions,
           render: item => h(React.Fragment, null, h('code', null, item.id), ' — ',
-            domainBalanced ? historyEvidence(t, 'reason', item.reason) : item.reason) }),
+            historyEvidence(t, 'reason', item.reason)) }),
         decision ? h('div', { style: { marginBlockStart: 10 } },
           h('strong', null, t('decision')),
           h(HistoryFacts, { facts: [[t('method'), decision.method], [t('category'), decision.category],

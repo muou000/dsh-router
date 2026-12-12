@@ -60,6 +60,8 @@ test('history can only read the receiving session and emits bounded, allowlisted
     ids.push(id);
     return Array.from({ length: 33 }, (_, i) => ({ requestId: `req-${i}-end`, group: 'regular', ledger: ['A', 'B'],
       attempts: [{ id: 'A', outcome: 'failed', code: 'RATE_LIMIT' }, { id: 'B', outcome: 'success' }],
+      ranking: { strategy: 'domain_balanced', positions: [{ id: 'B', group: 'primary',
+        benchmarkSnapshot: { modelId: 'fixture', effort: 'high', date: '2026-12-09' } }] },
       actualCandidate: 'B', actualRoute: { provider: 'fixture', model: 'large', reasoningEffort: 'high' }, status: 'success', prompt: 'PRIVATE' }));
   } });
   const a = agent('one');
@@ -69,6 +71,7 @@ test('history can only read the receiving session and emits bounded, allowlisted
   assert.equal(text.split('\n\n').length, 32);
   assert.equal(text.split('\n')[0], '1. Succeeded — fixture/large');
   assert.match(text, /Reasoning effort: high/);
+  assert.match(text, /snapshot=fixture\/high@2026-12-09/);
   assert.match(text, /1\. A — Failed \(RATE_LIMIT\)\n\s+2\. B — Succeeded/);
   assert.doesNotMatch(text, /PRIVATE|req-32-end/);
 });

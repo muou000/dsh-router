@@ -22,6 +22,15 @@ test('concurrent first requests retain both receipts under only the receiving se
   assert.equal(h.readHistory('session/one')[0].requestId, 'b');
   assert.deepEqual(h.readHistory('other'), []);
 });
+test('history does not label an admitted candidate as excluded for a repeated group reference', async () => {
+  const h = fixture();
+  const excluded = { id: 'b', reason: 'budget_exceeded' };
+  await h.record('s', { requestId: '1', ledger: ['a'], exclusions: [{ id: 'a', reason: 'duplicate_candidate' }, excluded] });
+  const [row] = h.readHistory('s');
+  assert.deepEqual(row.ledger, ['a']);
+  assert.deepEqual(row.exclusions, [excluded]);
+});
+
 test('receipts are bounded, replace an existing request ID, and recover after a failed write', async () => {
   const h = fixture();
   await Promise.all(Array.from({length: 33}, (_, i) => h.record('s', { requestId: String(i) })));
