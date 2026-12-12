@@ -235,6 +235,20 @@ test('missing evidence cannot hide a known essential-domain failure regardless o
   }
 });
 
+test('a known raw failure below the scoring scale is not missing primary evidence', () => {
+  const id = 'ifbench';
+  const taskProfile = { source: 'model', domains: [{ id: 'instruction', tier: 'standard', weight: 1,
+    essential: true, benchmarkMinimums: [{ id, score: 70 }] }] };
+  for (const regularScore of [50, 30]) {
+    const plan = compilePlan({ mode: 'smart_saving', regular: ['r'], primary: ['p'],
+      candidates: [model('r', { benchmarks: [{ id, score: regularScore }] }), model('p', { benchmarks: [{ id, score: 20 }] })],
+      ranking: { strategy: 'domain_balanced', benchmarkScales: [{ id, minScore: 40, maxScore: 100 }] } });
+    const ledger = run(plan, { context: { taskProfile, taskProfileVerified: true } });
+    assert.deepEqual(ids(ledger), []);
+    assert.deepEqual(ledger.exclusions.map(row => row.reason), ['benchmark_quality_below_floor', 'benchmark_quality_below_floor']);
+  }
+});
+
 test('heuristic benchmark ranking uses available scores without setting an implicit minimum', () => {
   const id = 'frontiercode-aa-2.0';
   const plan = compilePlan(fixed([model('best', { benchmarks: [{ id, score: 49.1 }] }),

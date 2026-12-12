@@ -234,7 +234,7 @@ function chooseBoard(rows, ids, scales, floors, thresholds, domain) {
   const calibrated = ids.filter(id => thresholds.has(id));
   const pinned = withFloors.length ? withFloors : calibrated;
   let selected;
-  let mostCovered = 0;
+  let mostCovered = -1;
   const modelMinimums = new Map(domain.benchmarkMinimums?.map(({ id, score }) => [id, score]));
   const boards = pinned.length ? pinned : modelMinimums.size ? ids.filter(id => modelMinimums.has(id)) : ids;
   for (const id of boards) {
@@ -258,6 +258,9 @@ function chooseBoard(rows, ids, scales, floors, thresholds, domain) {
     }
     if (!scale) continue;
     const coverage = measurements.filter(score => capabilityFor({ score }, scale) !== undefined).length;
+    // Even if no score fits the scale, measured raw scores can disprove a minimum.
+    const hasMinimum = configured || floor !== undefined || modelMinimum !== undefined || domain.requiredCapability !== undefined;
+    if (!coverage && !(measurements.length && hasMinimum)) continue;
     if (coverage <= mostCovered) continue;
     selected = { id, scale };
     mostCovered = coverage;
@@ -292,17 +295,19 @@ function thresholdFor(board, domain, floors, thresholds) {
 
 function assessRow(row, domains, floors) {
   const evidence = [];
-  let belowThreshold = false;
   let missingScore = false;
   let weightedLog = 0;
   let thresholdLog = 0;
   let totalWeight = 0;
   for (const { id, essential, weight, tier, board, threshold } of domains) {
     const entry = board && row.benchmarks.get(board.id);
-    const capability = capabilityFor(entry, board?.scale);
-    if (capability === undefined) { missingScore = true; continue; }
+    if (!entry) { missingScore = true; continue; }
     const hardFloor = floors.get(board.id);
-    if ((essential && threshold && entry.score < threshold.score) || (hardFloor !== undefined && entry.score < hardFloor)) belowThreshold = true;
+    if ((essential && threshold && entry.score < threshold.score) || (hardFloor !== undefined && entry.score < hardFloor)) {
+      return { reason: 'benchmark_quality_below_floor' };
+    }
+    const capability = capabilityFor(entry, board.scale);
+    if (capability === undefined) { missingScore = true; continue; }
     weightedLog += weight * Math.log1p(capability);
     if (threshold) thresholdLog += weight * Math.log1p(scaleScore(threshold.score, board.scale));
     totalWeight += weight;
@@ -313,7 +318,6 @@ function assessRow(row, domains, floors) {
       ...(entry.turnsPerTask !== undefined && { turnsPerTask: entry.turnsPerTask }),
     });
   }
-  if (belowThreshold) return { reason: 'benchmark_quality_below_floor' };
   if (missingScore) return { reason: 'benchmark_score_missing' };
   // Compare shifted geometric means so a domain minimum of zero retains the other requirements.
   if (weightedLog + Number.EPSILON < thresholdLog) return { reason: 'benchmark_quality_below_overall' };
