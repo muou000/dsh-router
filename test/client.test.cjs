@@ -1,0 +1,40 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const { runInNewContext } = require('node:vm');
+const { compilePlan, freezeCandidates } = require('../router/plan.cjs');
+
+// The browser artifact is a single lazy factory. Exercise its data functions
+// without mounting the plugin, exposing test exports or rendering React.
+const source = readFileSync(require.resolve('../router/client.js'), 'utf8');
+const definitions = source.match(/const ns = [\s\S]*?(?=return \{\s+inject:)/);
+assert.ok(definitions, 'expected the DSH client factory declarations');
+const client = runInNewContext(definitions[0] + `
+  ({ emptyPlan, addCandidate, planToPublish, rankingEditsFor, emptyRankingEdits, cachedSnapshotLookup })`);
+
+const route = model => ({ provider: 'fixture', model });
+const add = (plan, model) => client.addCandidate(plan, undefined, route(model));
+const publish = (plan, edits = client.emptyRankingEdits) => structuredClone(
+  client.planToPublish(plan, key => key, client.rankingEditsFor(plan, edits)));
+
+test('publishing the same pool incrementally retains every primary fallback', () => {
+  const first = add(client.emptyPlan(), 'A');
+  const next = publish(add(publish(first), 'B'));
+  assert.deepEqual(next, publish(add(first, 'B')));
+  const plan = compilePlan(next);
+  const facts = new Map([[plan.candidates[1].id, { available: true }]]);
+  const result = freezeCandidates(plan, 'primary', {}, facts, { taskProfileUnavailable: true });
+  assert.deepEqual(result.candidates.map(candidate => candidate.model), ['B']);
+});
+
+test('adding a pooled candidate preserves a custom fallback order and explicit group edits', () => {
+  const plan = publish(add(add(client.emptyPlan(), 'A'), 'B'));
+  plan.primary.reverse();
+  const next = publish(add(plan, 'C'));
+  assert.deepEqual(next.primary, plan.primary);
+  assert.equal(next.regular.length, 3);
+  const grouped = publish(client.addCandidate(next, 'primary', route('C')));
+  assert.deepEqual(grouped.primary, [...plan.primary, next.regular.at(-1)]);
+  assert.equal(grouped.candidates.length, 3);
+});

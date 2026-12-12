@@ -305,7 +305,7 @@ window.__ModuleLoader__.load({
       benchmarkSettings: ['Benchmark data', '评测依据'],
       poolTitle: ['Candidate models', '候选模型'],
       poolHint: ['Choose Automatic reasoning to compare measured levels, or choose a fixed level. To change fallback priority, edit the primary group under Grouped selection, then switch back to Intelligent selection before publishing.', '选择「自动选择思考程度」可比较有评测数据的档位，也可以指定固定档位。若要调整回退顺序，请在「分组选模」中编辑主力组，再切回「智能选模」发布。'],
-      poolFallbackAfterPublish: ['The primary group is empty. Publishing will use the candidate list as the fallback order, starting with', '主力组为空。发布后将按候选列表顺序回退，首选模型为'],
+      poolFallback: ['Primary fallback order', '主力回退顺序'],
       poolEmpty: ['Add at least one candidate model.', '请至少添加一个候选模型。'],
       groupEmpty: ['Add a model to this group.', '请为本组添加模型。'],
       regular: ['Regular models', '常规模型'],
@@ -554,7 +554,7 @@ window.__ModuleLoader__.load({
     const candidateFields = ['aaModelId', 'benchmarks', ...overridePriceFields];
     const emptyRankingEdits = { candidates: {} };
     const benchmarkId = /^[a-z0-9][a-z0-9.-]{0,127}$/;
-    const intelligenceIndexId = /^intelligence-index-v\d+(?:\.\d+)+$/;
+    const intelligenceIndexId = /^intelligence-index-v\d+\.\d+(?:\.\d+)?$/;
     const domainTimingMetrics = new Set(['aa-benchmark-estimated', 'aa-benchmark-wall-clock']);
     const benchmarkSettingKeys = ['benchmarkThresholds', 'benchmarkScales'];
 
@@ -654,16 +654,21 @@ window.__ModuleLoader__.load({
     function reusableCandidate(plan, route) {
       return plan.candidates.find(item => variantKey(item) === variantKey(route));
     }
-    function addToGroup(plan, field, route) {
-      const candidate = reusableCandidate(plan, route);
-      if (candidate) return { ...plan, [field]: [...plan[field], candidate.id] };
-      const ids = new Set(plan.candidates.map(item => item.id));
-      let index = 1;
-      while (ids.has(`candidate-${index}`)) index++;
-      const id = `candidate-${index}`;
-      const { provider, model, reasoningEffort } = route;
-      const entry = { id, provider, model, ...(reasoningEffort !== undefined && { reasoningEffort }) };
-      return { ...plan, candidates: [...plan.candidates, entry], [field]: [...plan[field], id] };
+    function addCandidate(plan, field, route) {
+      let candidate = reusableCandidate(plan, route);
+      if (!candidate) {
+        const ids = new Set(plan.candidates.map(item => item.id));
+        let index = 1;
+        while (ids.has(`candidate-${index}`)) index++;
+        const { provider, model, reasoningEffort } = route;
+        candidate = { id: `candidate-${index}`, provider, model, ...(reasoningEffort !== undefined && { reasoningEffort }) };
+        plan = { ...plan, candidates: [...plan.candidates, candidate] };
+      }
+      if (field) return { ...plan, [field]: [...plan[field], candidate.id] };
+      // A unified pool stays unified across publishes. Preserve a custom fallback list.
+      const mirrored = plan.regular.length === plan.primary.length && plan.regular.every((id, i) => plan.primary[i] === id);
+      const regular = [...plan.regular, candidate.id];
+      return { ...plan, regular, primary: mirrored ? [...regular] : plan.primary };
     }
     function fillMissingGroups(plan) {
       if (plan.regular.length && plan.primary.length) return plan;
@@ -699,8 +704,10 @@ window.__ModuleLoader__.load({
       return h('section', { ref: groupRef, tabIndex: -1, 'aria-labelledby': headingId, style: settingsCard },
         h(field ? 'h4' : 'h3', { id: headingId, style: field ? { ...settingsHeading, fontSize: '0.9375rem' } : settingsHeading }, label),
         field ? null : h('p', { style: hintStyle }, t('poolHint')),
-        !field && !plan.primary.length && ids.length ? h('p', { role: 'status', style: hintStyle },
-          t('poolFallbackAfterPublish'), ' ', routeLabel(lookup.get(ids[0]), catalog, t, automatic)) : null,
+        !field && ids.length ? h('details', null,
+          h('summary', { style: { cursor: 'pointer' } }, t('poolFallback')),
+          h('ol', { style: { overflowWrap: 'anywhere' } }, (plan.primary.length ? plan.primary : ids).map((id, index) =>
+            h('li', { key: index }, routeLabel(lookup.get(id), catalog, t, automatic))))) : null,
         ids.length ? h(field ? 'ol' : 'ul', { role: field ? undefined : 'list',
           style: { ...stack, gap: 0, paddingInlineStart: field ? 22 : 0, listStyle: field ? undefined : 'none', margin: 0 } }, ids.map((id, index) => {
           const candidate = lookup.get(id);
@@ -726,7 +733,7 @@ window.__ModuleLoader__.load({
           label: t('addModel'), 'aria-label': `${label} · ${t('addModel')}`, value: '', disabled: !canSelect || !available.length,
           onChange: value => {
             const route = available.find(item => variantKey(item) === value);
-            if (route) change(addToGroup(plan, field ?? 'regular', route));
+            if (route) change(addCandidate(plan, field, route));
           },
         }, option('', t('choose')), modelOptions(groups, available, t, true, automatic)));
     }
