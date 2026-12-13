@@ -54,7 +54,7 @@ async function verifyHistoryRead(ctx, cwd) {
   }
 }
 
-exports.inject = ['llm', 'sessions', 'sessionPersistence', 'sessionController', 'workspaceController', 'agentDefaultModel', 'agentTeams', 'commands'];
+exports.inject = ['llm', 'sessions', 'sessionPersistence', 'sessionController', 'modelController', 'workspaceController', 'agentDefaultModel', 'agentTeams', 'commands'];
 exports.apply = async function (ctx) {
   const root = process.env.ROUTER_ACCEPTANCE_ROOT;
   if (!root || path.dirname(process.env.DSH_HOME) !== root || process.env.DSH_PROFILE === 'desktop') throw Error('scratch web profile required');

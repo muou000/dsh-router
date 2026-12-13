@@ -1391,7 +1391,7 @@ window.__ModuleLoader__.load({
             }, History));
           });
         });
-        ctx.inject(['configForms', 'remote.settings', 'remote.session'], settingsCtx => {
+        ctx.inject(['configForms', 'remote.settings', 'remote.model'], settingsCtx => {
           settingsCtx.effect(() => settingsCtx.locale.register(settingsNs, settingsLabels), 'dsh-router: settings translations');
           const t = settingsCtx.locale.bind(settingsNs);
           const mirror = settingsCtx.configForms.describe();
@@ -1403,7 +1403,7 @@ window.__ModuleLoader__.load({
             mirror,
             mutate: (ops, revision) => settingsCtx.remote.settings.mutate(settingsEntry, ops, revision),
             describe: () => settingsCtx.remote.settings.describe(),
-            loadCatalog: () => settingsCtx.remote.session.modelCatalog(),
+            loadCatalog: () => settingsCtx.remote.model.catalog(),
             benchmarkCache,
             getSnapshotStatus: () => benchmarkRemote.promise.then(remote => remote?.getStatus()),
             importSnapshot: json => benchmarkRemote.promise.then(remote => remote?.importSnapshot(json)),

@@ -20,7 +20,7 @@ const plan = {
 };
 
 module.exports = async function verifySettings(ctx, root, cold) {
-  const { settings, sessionController, agentDefaultModel } = ctx;
+  const { settings, sessionController, modelController, agentDefaultModel } = ctx;
   // Read the same JSON descriptor the browser receives and use its revision for every write.
   const describe = () => JSON.parse(JSON.stringify(settings.describe({ redactSecrets: true })))
     .find(form => form.ns === entry);
@@ -85,9 +85,9 @@ module.exports = async function verifySettings(ctx, root, cold) {
   }
   snapshot.models.find(model => model.effort === 'high').benchmarks[0].score = 52;
   assert.equal((await invoke('importSnapshot', { json: JSON.stringify(snapshot) })).status, 'imported');
-  await sessionController.modelCatalog();
+  await modelController.catalog();
   assert.equal((await lookup('high')).benchmarks[0].score, 52);
-  const catalog = await sessionController.modelCatalog();
+  const catalog = await modelController.catalog();
   const auto = { provider: 'dsh-router', model: 'auto' };
   assert.equal(catalog.groups.find(group => group.id === auto.provider)?.models[0]?.id, auto.model);
   assert.deepEqual(catalog.groups.find(group => group.id === 'acceptance-models')?.models.map(model => model.id),
