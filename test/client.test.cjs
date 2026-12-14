@@ -18,6 +18,32 @@ const add = (plan, model) => client.addCandidate(plan, undefined, route(model));
 const publish = (plan, edits = client.emptyRankingEdits) => structuredClone(
   client.planToPublish(plan, key => key, client.rankingEditsFor(plan, edits)));
 
+test('DSH 0.3 registers the router settings section and loads the models catalog', async () => {
+  let entry;
+  runInNewContext(source, { window: { __ModuleLoader__: { load(value) { entry = value; } } } });
+  const plugin = entry.factory(() => ({})); // Registration needs no React rendering.
+  const catalog = { ok: true, value: { groups: [], failures: [] } };
+  const sections = [];
+  const ctx = {
+    remote: { settings: {}, models: { catalog: async () => catalog }, $mount: async () => {} },
+    configForms: { describe: () => ({}) },
+    locale: { bind: () => key => key, register: () => () => {} },
+    effect: start => start(),
+    inject(names, start) {
+      // Missing services leave the callback pending, as they do in Cordis.
+      if (names.every(name => name.split('.').reduce((obj, key) => obj?.[key], ctx))) return start(ctx);
+    },
+    slots: {
+      inject(name, start) { if (name === 'settings.section') start(); },
+      register(options) { sections.push(options); },
+    },
+  };
+  plugin.apply(ctx);
+  const section = sections.find(row => row.name === 'settings.section' && row.id === 'dsh-router');
+  assert.ok(section, 'Automatic model selection must appear in Settings');
+  assert.equal(await section.inject().loadCatalog(), catalog);
+});
+
 test('a snapshot change reported by another client refreshes cached matches only once', async () => {
   let count = 0;
   const cache = client.cachedSnapshotLookup(Promise.resolve({ lookup: async () => ({ ok: true, value: { score: ++count } }) }));
