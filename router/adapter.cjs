@@ -11,6 +11,26 @@ const MODEL = 'auto';
 const MODEL_NAME = '自动 / Auto';
 const RETRYABLE = new Set(['RATE_LIMIT', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'ACCOUNT_QUOTA', 'STREAM_CLOSED', 'EMPTY_RESPONSE']);
 const KNOWN_ERRORS = new Set([...RETRYABLE, 'ABORTED', 'AUTH', 'INVALID_CREDENTIAL', 'MISSING_CREDENTIAL', 'CONTENT_REFUSED', 'CONTEXT_WINDOW_EXCEEDED', 'INVALID_REQUEST', 'UNSUPPORTED_REASONING_EFFORT', 'IMAGE_OFFLOAD_REQUIRED', 'INVALID_RESPONSE', 'NO_ADAPTER']);
+const nativeSelectionFailures = new Map();
+const MAX_NATIVE_SELECTION_FAILURES = 256;
+
+function rememberNativeSelectionFailure(sessionId, summary, inputKey) {
+  nativeSelectionFailures.delete(sessionId);
+  nativeSelectionFailures.set(sessionId, { summary, inputKey });
+  if (nativeSelectionFailures.size > MAX_NATIVE_SELECTION_FAILURES) {
+    nativeSelectionFailures.delete(nativeSelectionFailures.keys().next().value);
+  }
+}
+
+function consumeNativeSelectionFailure(sessionId) {
+  const summary = nativeSelectionFailures.get(sessionId);
+  nativeSelectionFailures.delete(sessionId);
+  return summary;
+}
+
+function peekNativeSelectionFailure(sessionId) {
+  return nativeSelectionFailures.get(sessionId);
+}
 
 function failureCode(error) {
   if (error?.name === 'AbortError') return 'ABORTED';
@@ -18,8 +38,8 @@ function failureCode(error) {
   return KNOWN_ERRORS.has(code) ? code : 'PROVIDER_ERROR';
 }
 
-function failure(code) {
-  return { type: 'finish', reason: { kind: code === 'ABORTED' ? 'aborted' : 'error', failure: { code, message: `DSH Router: ${code}` } } };
+function failure(code, message = `DSH Router: ${code}`) {
+  return { type: 'finish', reason: { kind: code === 'ABORTED' ? 'aborted' : 'error', failure: { code, message } } };
 }
 
 // Retain only event offsets and routing identities between turns. Read text again from
@@ -403,6 +423,56 @@ async function* dispatch(ctx, opts, plan, turn, summary, signal, benchmarkCatalo
   yield failure('CANDIDATES_EXHAUSTED');
 }
 
+// Resolve Auto before the AgentLoop prepares its native request. The selected
+// provider/model is then recorded in model/selection and dispatched by DSH.
+async function prepareNativeSelection(ctx, { getPlan, benchmarkCatalog }, opts, turn, signal) {
+  if (opts.sessionId) nativeSelectionFailures.delete(opts.sessionId);
+  const plan = getPlan();
+  const summary = newSummary(turn);
+  if (!plan) {
+    summary.status = 'missing_plan';
+    if (opts.sessionId) rememberNativeSelectionFailure(opts.sessionId, summary, opts.nativeRouteInputKey);
+    return { summary, selection: null };
+  }
+  signal.throwIfAborted();
+  summary.planDigest = plan.digest;
+  const benchmarks = benchmarkCatalog?.snapshot?.() ?? benchmarkCatalog;
+  const { result: decision, prior, affinity } = await requestDecision(ctx.llm, plan, opts, turn, signal, benchmarks);
+  const method = decision.source === 'inherited' ? 'inherited' : plan.mode === 'free_first' ? 'free_first' :
+    ['model', 'extension', 'fixed', 'auxiliary'].includes(decision.source) ? decision.source : 'heuristic';
+  summary.decision = { method, category: decision.category ?? null,
+    simpleProbability: decision.pSimple, threshold: decision.threshold ?? null,
+    competenceScore: decision.competence, applicability: decision.applicability,
+    protection: decision.protected, assessmentEligible: decision.assessmentEligible,
+    targetTurn: decision.assessmentEligible ? prior?.turn ?? null : null,
+    inherited: decision.source === 'inherited', fallback: Boolean(decision.decisionFallback), singleGroup: decision.singleGroup };
+  Object.assign(summary, { group: decision.group, source: decision.source, reasonCodes: decision.reasonCodes });
+  const { calls, ledger } = await prepareLedger(ctx, plan, decision, affinity, opts, signal, benchmarks);
+  summary.ledger = ledger.candidates.map(candidate => candidate.id);
+  summary.exclusions = ledger.exclusions;
+  summary.ranking = { ...ledger.ranking, positions: ledger.positions,
+    preferredCandidateId: ledger.ranking.affinityApplied ? affinity?.candidateId ?? null : null };
+  summary.actualGroup = null;
+  if (!ledger.candidates.length) {
+    summary.status = 'no_eligible_candidates';
+    if (opts.sessionId) rememberNativeSelectionFailure(opts.sessionId, summary, opts.nativeRouteInputKey);
+    return { summary, selection: null };
+  }
+  const candidate = ledger.candidates[0];
+  const call = calls.get(candidate.id);
+  if (!call) {
+    summary.status = 'no_eligible_candidates';
+    if (opts.sessionId) rememberNativeSelectionFailure(opts.sessionId, summary, opts.nativeRouteInputKey);
+    return { summary, selection: null };
+  }
+  if (opts.sessionId) nativeSelectionFailures.delete(opts.sessionId);
+  summary.actualCandidate = candidate.id;
+  summary.actualGroup = ledger.positions[0].group;
+  summary.actualRoute = routeOf(call.config);
+  summary.status = 'selected';
+  return { summary, selection: summary.actualRoute };
+}
+
 function createAdapter(ctx, { getPlan, record, benchmarkCatalog, deadlineMs = 600000 }, { LlmAdapter, resolveRetryPolicy }) {
   const active = turnTracker(ctx);
   return new class extends LlmAdapter {
@@ -431,9 +501,27 @@ function createAdapter(ctx, { getPlan, record, benchmarkCatalog, deadlineMs = 60
       let terminal;
       try {
         signal.throwIfAborted();
-        for await (const chunk of dispatch(ctx, opts, getPlan(), turn, summary, signal, benchmarkCatalog)) {
-          if (chunk.type === 'finish') terminal = chunk;
-          else yield chunk;
+        const agent = opts.sessionId ? ctx.agents?.get?.(opts.sessionId) : undefined;
+        if (agent && (opts.purpose === undefined || opts.purpose === 'main') &&
+            opts.provider === PROVIDER && opts.model === MODEL) {
+          const preflight = consumeNativeSelectionFailure(opts.sessionId);
+          if (preflight?.summary) {
+            Object.assign(summary, preflight.summary, { turn: turn?.nativeTurn ?? null, step: turn?.step ?? null });
+          } else {
+            const hasPlan = Boolean(getPlan());
+            summary.status = 'failed';
+            summary.reasonCodes = [hasPlan ? 'native_selection_required' : 'plan_missing'];
+          }
+          terminal = failure('INVALID_REQUEST', summary.status === 'missing_plan'
+            ? 'DSH Router: no routing plan is published for this session.'
+            : summary.status === 'no_eligible_candidates'
+              ? 'DSH Router: no eligible model candidate is available for this request.'
+              : 'DSH Router: Auto must resolve a concrete model before the native Agent step.');
+        } else {
+          for await (const chunk of dispatch(ctx, opts, getPlan(), turn, summary, signal, benchmarkCatalog)) {
+            if (chunk.type === 'finish') terminal = chunk;
+            else yield chunk;
+          }
         }
       } catch (error) {
         const code = signal.aborted ? (opts.signal?.aborted ? 'ABORTED' : 'ROUTE_DEADLINE') : failureCode(error);
@@ -465,4 +553,5 @@ async function registerAdapter(ctx, options) {
   return ctx.llm.registerAdapter([PROVIDER], createAdapter(ctx, options, host));
 }
 
-module.exports = { registerAdapter, createAdapter };
+module.exports = { registerAdapter, createAdapter, prepareNativeSelection,
+  consumeNativeSelectionFailure, peekNativeSelectionFailure };

@@ -1,5 +1,7 @@
 # 自动模型选择联合验收
 
+> 本文记录的是 DSH `0.2.2-rc.5` 与旧 adapter 执行路径的验收结果。当前版本改为单候选 native AgentLoop 执行；文中的跨候选接力断言尚未迁移，不能视为当前实现的验收。
+
 从仓库根目录运行 `pwsh -NoProfile -File ./test/integration/run.ps1`。需要 Windows 上的 DSH Desktop `0.2.2-rc.5`、其 shell 提供的 `DSH_NODE_EXECUTABLE` 和 `DSH_INSTALL_DIR`，以及 Chrome。可用 `ROUTER_TEST_BROWSER` 指定其他 Chromium 可执行文件。
 
 ## 复现范围

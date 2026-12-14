@@ -6,9 +6,8 @@
     maxTasks: 256
     defaultEnabled: true
 
-# New roots and their spawned teammates start on the router's virtual model.
-# dsh-router resolves this route through its adapter and chooses the concrete
-# provider/model for each request.
+# New roots start with the router's Auto intent. dsh-router preselects one
+# concrete provider/model before the native AgentLoop prepares each task.
 - id: agent-default-model
   name: '@deepseek-ai/dsh-agent-default-model'
   config:

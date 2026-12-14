@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
       outcome_interrupted: ['Response interrupted', '响应中断'], outcome_cancelled: ['Cancelled', '已取消'],
       outcome_timed_out: ['Timed out', '超时'], outcome_missing_plan: ['No plan published', '未发布方案'],
       outcome_no_eligible_candidates: ['No eligible candidates', '没有符合条件的候选'],
+      outcome_auto_pending: ['Auto will route the next task', 'Auto 将为下一任务重新选模'],
       outcome_exhausted: ['Candidates exhausted', '候选已用尽'],
       fallback: ['Fallback used', '已使用回退'],
       source: ['Decision source', '决策来源'], reasons: ['Routing reasons', '路由原因'],

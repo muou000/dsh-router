@@ -58,6 +58,7 @@ function recordSchema(z) {
   // Object parsing strips extra keys, including provider error payloads and prompts.
   return z.object({
     requestId: name, turn: z.number().int().nullable(), step: z.number().int().nullable(),
+    selectionSeq: z.number().int().nullable().optional(),
     planDigest: name.nullable(), group: name.nullable(), source: name.nullable(),
     reasonCodes: z.array(code).max(64), ledger: z.array(name).max(MAX_EXECUTION_CANDIDATES),
     exclusions: z.array(z.object({ id: name, reason: code })).max(2 * MAX_EXECUTION_CANDIDATES),

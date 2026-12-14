@@ -1,5 +1,7 @@
 # 进阶自动路由验收
 
+> 本文记录的是 DSH `0.2.2-rc.5` 与旧 adapter 执行路径的进阶验收。当前版本改为单候选 native AgentLoop 执行；本文的候选接力及决策轨迹场景尚未迁移，不能视为当前实现的验收。
+
 Windows、DSH Desktop `0.2.2-rc.5`、Electron `44.7.0`、Chrome 和 `@local/dsh-router` 0.2.0。测试从真实聊天菜单选中「自动」，通过输入框逐轮发送任务，核对执行端的调用顺序、页面可见的回答和正式路由记录。测试将发布文件和夹具复制到每次创建的临时 Web profile，在独立浏览器目录中运行。决策应答和执行模型均为受控夹具，供应商费用为零。[启动入口](../test/integration/run.ps1) · [进阶场景](../test/integration/advanced.cjs) · [HTTP 夹具](../test/integration/extension-fixture.cjs)
 
 ## 运行方法

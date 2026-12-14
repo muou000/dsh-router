@@ -4,10 +4,11 @@ const { openHistory } = require('./router/history.cjs');
 const { registerAdapter } = require('./router/adapter.cjs');
 const { registerSession } = require('./router/session.cjs');
 const { keepAutoSessionLocal } = require('./router/model-selection.cjs');
+const { registerNativeSelection } = require('./router/native-selection.cjs');
 const { openBenchmarkStorage } = require('./router/benchmark-storage.cjs');
 
 exports.Config = Config;
-exports.inject = ['llm', 'sessions', 'commands', 'storageDomain'];
+exports.inject = ['llm', 'sessions', 'commands', 'storageDomain', 'agents'];
 exports.apply = async (ctx, config) => {
   const getPlan = planReader(config);
   getPlan();
@@ -18,6 +19,8 @@ exports.apply = async (ctx, config) => {
   });
   await registerAdapter(ctx, { getPlan, record, benchmarkCatalog });
   await registerSession(ctx, { getPlan, readHistory });
+  const disposeNativeSelection = await registerNativeSelection(ctx, { getPlan, record, readHistory, benchmarkCatalog });
+  ctx.effect(() => disposeNativeSelection, 'dsh-router: native model selection');
   ctx.inject(['settings'], settingsCtx => {
     settingsCtx.effect(() => settingsCtx.settings.configure({ auto: false }, ctx.fiber));
   });

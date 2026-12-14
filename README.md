@@ -1,6 +1,6 @@
 # DSH Router
 
-DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、按难度分组、自定义任务分支及免费优先。选组后，插件按请求检查候选资格，执行配置的排序和同分支故障接力。安装插件后，没有已有会话选择的新会话默认使用「自动」，新根会话默认启用 DSH Agent Teams；团队成员沿用路由模型。目标宿主为 DSH `0.3.0-rc.1` 及以上兼容版本。
+DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、按难度分组、自定义任务分支及免费优先。每个新用户轮次开始前，插件按请求检查候选资格、执行配置的排序，并把选中的具体 provider/model 写入会话选择；之后由 DSH 原生 AgentLoop 发出请求、执行工具并记录供应商错误。安装插件后，没有已有会话选择的新会话默认使用「自动」，新根会话默认启用 DSH Agent Teams；团队成员沿用当前模型路由。目标宿主为 DSH `0.3.0-rc.1` 及以上兼容版本。
 
 ## 安装与使用
 
@@ -15,11 +15,11 @@ DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、
 
 每条候选都需要稳定 `id`、`provider`、`model`。请为常规模型和主力模型选择支持工具调用的模型。路由器默认允许这些模型处理工具请求，供应商明确声明不支持时会跳过该候选。旧计划中的 `tools` 字段仍可读取，不再影响路由。`inputModalities`、`contextWindow` 可用来声明已核实的输入模态与上下文上限。宿主目录/准备结果与配置中的约束共同决定资格。若设 `budgetMicros`，需要可验证的单次请求报价 `quoteMicros` 或能按输入输出上界计算的价格，所有数字以相同币种的百万分之一为单位。请求未指定输出上限时，使用宿主为每个候选准备的默认上限。该预算限制针对单次候选准入。发生多个失败尝试时，总计费取决于供应商。
 
-分组选模时，Regular 可以在候选耗尽后进入已配置的 Primary。直接选 Primary 时只尝试该组。智能选模的跨组比较和回退规则见[领域选模说明](docs/domain-benchmark-routing.md)。同一次请求中，供应商、模型和实际推理档位都相同的路由最多分派一次；仅在可接力故障且还未向宿主传出任何流片段时继续。已经传出文本、推理、工具或其他片段的请求在原尝试结算。用户取消会中止本次分派。候选适配器自身的 SDK 重试遵循供应商设置。
+分组选模和智能选模先确定本轮组别，再由资格检查与排序选出一个具体模型。直接选 Primary 时只从该组选择。工具续接沿用 DSH 已捕获的当前 route；每个新的用户任务在 step 执行前重新选择。模型请求失败时，DSH 原生 AgentLoop 记录实际 provider 的结构化错误并结束该轮，不会在同一步切换到 router 的下一个候选。供应商 adapter 自己配置的同模型重试仍按 DSH 策略运行。智能选模的跨组比较和排序规则见[领域选模说明](docs/domain-benchmark-routing.md)。
 
 ### 进阶决策与排序
 
-- `custom_branches` 用 `branches` 声明各任务类别的 `id`、`description`、`regular` 以及可选的 `primary`。`defaultBranch` 指向默认类别。选组和故障接力限于所选类别。参见[含写作与审阅两个类别的完整计划](examples/advanced-plan.json)。
+- `custom_branches` 用 `branches` 声明各任务类别的 `id`、`description`、`regular` 以及可选的 `primary`。`defaultBranch` 指向默认类别。类别、候选资格与排序都限于所选分支；每个 DSH 原生 step 执行一个具体模型，失败时记录该模型的错误，不在同一步切换到其他候选。参见[含写作与审阅两个类别的完整计划](examples/advanced-plan.json)。
 - `free_first` 先按 `free` 数组尝试已明确标记 `free: true` 的候选，再按可选的 `primary` 列表兜底。若同时配置硬预算，免费来源也应明确给出 `quoteMicros: 0` 或可靠的零费率。免费资格和价格由计划维护者核实。
 - `ranking.strategy` 可选 `manual`（默认）、`quality_first`、`cheapest_with_rating_guard` 或 `domain_balanced`。`quality_first` 和 `cheapest_with_rating_guard` 使用候选的 `quality`（0–100）。质量优先先比评分、后比报价；成本优先先排除低于 `anchor` 评分快照减 `maxQualityGap` 的候选，再比报价与评分。缺少必需评分或锚点时记录排除原因，未知报价排在已知报价之后。完全并列时保留声明顺序。`cacheAffinity: true` 可在遵守当前排序策略规则时，让上次成功的合格候选优先。
 - `domain_balanced` 可在设置中启用。判断模型给出各领域的难度与权重，路由器按榜单的分档门槛筛选候选，再依次比较每任务耗时和模型价格。同一供应商模型可以按推理档位分别加入候选。[配置和 Artificial Analysis 快照导入](docs/domain-benchmark-routing.md)
@@ -42,7 +42,7 @@ DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、
 
 ### 会话与宿主版本
 
-在 rc.5 中，原生手动选模还会更新部署默认值。插件通过受会话授权的命令保存自动意图，并提供独立的当前选择指示，避免把自动路由设为其他新会话的默认模型。原生请求头保存 `dsh-router/auto`，真实候选由插件记录。使用已有手动模型即可退出自动模式。停用插件前，可先将正在使用自动的会话切回已有模型。
+自动路由的 Auto 意图保留在会话路由记录中；原生 `model/selection` 和 `request/header` 记录本轮实际使用的 provider/model。模型选择器显示最近一次选定的具体模型，后续用户轮次仍由路由器重新决策。手动选择其他模型会退出自动模式；再次选择 Auto 可恢复。停用插件前，可先将自动会话切换到可用模型。
 
 ## 发布到 npm
 
@@ -50,7 +50,7 @@ DSH Router 给聊天的模型选择器增加「自动」，支持固定顺序、
 
 ## 开发与验证
 
-- 运行 `node --test test/*.test.cjs`（Node 22+）验证计划发布、分类、资格、失败接力、取消和会话隔离。
-- 在 DSH Desktop 的 PowerShell 环境运行 `pwsh -File test/integration/run.ps1`。原有场景和进阶套件共用隔离运行器。进阶套件另含受控决策模型和本机 HTTP 扩展。[基础验收](docs/acceptance.md) · [进阶验收](docs/advanced-acceptance.md)
+- 运行 `node --test test/*.test.cjs`（Node 22+）验证计划发布、分类、资格、直接/辅助 adapter 分派、取消和会话隔离。该 suite 尚未覆盖新增的 Agent native-route preflight。
+- 在 DSH Desktop 的 PowerShell 环境运行 `pwsh -File test/integration/run.ps1`。现有基础和进阶验收记录针对早期 adapter 执行路径，候选接力场景需迁移到新的单候选原生请求语义后才能用于本版验收。[基础验收](docs/acceptance.md) · [进阶验收](docs/advanced-acceptance.md)
 - 只验收设置保存时，在 PowerShell 设置 `$env:ROUTER_TEST_SUITES = 'settings'` 后运行同一个脚本。此场景覆盖发布、无效值与过期写入拒绝，以及重启后回读。
 - 选模依据与首版边界见[HiRoute 决策研究](https://github.com/muou000/dsh-router/blob/a8f04588ca70aef3e61ce66561539c4516a3563e/docs/research/hiroute-decisions.md)、[开发方案](https://github.com/muou000/dsh-router/blob/a8f04588ca70aef3e61ce66561539c4516a3563e/docs/research/development-plan.md)和[实现地图](https://github.com/muou000/dsh-router/issues/17)。

@@ -12,7 +12,8 @@ const copy = {
     noRoute: 'No model attempted', candidateOnly: 'Candidate',
     fields: ['Planned group', 'Actual group', 'Reasoning effort', 'Reason', 'Candidate order', 'Excluded candidates', 'Attempts', 'Actual candidate', 'Decision', 'Ranking', 'Request ID', 'Plan digest'],
     outcomes: { success: 'Succeeded', failed: 'Failed', interrupted: 'Interrupted', cancelled: 'Cancelled', timed_out: 'Timed out',
-      missing_plan: 'No plan published', no_eligible_candidates: 'No eligible candidates', exhausted: 'Candidates exhausted' },
+      missing_plan: 'No plan published', no_eligible_candidates: 'No eligible candidates', auto_pending: 'Auto pending next task',
+      exhausted: 'Candidates exhausted' },
   },
   zh: {
     selected: '本会话已选择自动。',
@@ -23,7 +24,8 @@ const copy = {
     noRoute: '未尝试模型', candidateOnly: '候选',
     fields: ['计划组别', '实际组别', '推理强度', '原因', '候选顺序', '已排除候选', '尝试顺序', '实际候选', '决策', '排序', '请求 ID', '方案摘要'],
     outcomes: { success: '成功', failed: '失败', interrupted: '响应中断', cancelled: '已取消', timed_out: '超时',
-      missing_plan: '未发布方案', no_eligible_candidates: '没有符合条件的候选', exhausted: '候选已用尽' },
+      missing_plan: '未发布方案', no_eligible_candidates: '没有符合条件的候选', auto_pending: 'Auto 将为下一任务重新选模',
+      exhausted: '候选已用尽' },
   },
 };
 
