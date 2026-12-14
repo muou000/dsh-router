@@ -15,8 +15,13 @@ function sameSelection(left, right) {
   return left?.provider === right?.provider && left?.model === right?.model && left?.reasoningEffort === right?.reasoningEffort;
 }
 
-function userMessages(messages) {
-  return messages.filter(message => message?.role === 'user' && message.source?.kind === 'user');
+function isRouteMessage(agent, message) {
+  return message?.role === 'user' && (message.source?.kind === 'user' ||
+    (agent.session.header.origin === 'subagent' && message.source?.kind === 'agent-message'));
+}
+
+function routeMessages(agent, messages) {
+  return messages.filter(message => isRouteMessage(agent, message));
 }
 
 function stepKey(turn, step) { return String(turn) + ':' + String(step); }
@@ -101,7 +106,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
   }
 
   async function prepare(agent, messages, signal) {
-    const latestUser = userMessages(messages).at(-1);
+    const latestUser = routeMessages(agent, messages).at(-1);
     if (!latestUser) return null;
     const routeTimer = AbortSignal.timeout(ROUTE_DEADLINE_MS);
     const routeSignal = signal ? AbortSignal.any([signal, routeTimer]) : routeTimer;
@@ -124,7 +129,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       ? undefined : controls.maxTokens ?? agent.options.maxTokens;
     const opts = { messages: requestMessages, system: system || undefined, tools: assembly.tools,
       sessionId: agent.session.id, temperature: controls.temperature, maxTokens, stop: controls.stop,
-      nativeRouteInputKey: messageKey(userMessages(messages)) };
+      nativeRouteInputKey: messageKey(routeMessages(agent, messages)) };
     const turn = { session: agent.session, userId: latestUser.id, human: latestUser,
       nativeTurn: (state.prior?.nativeTurn ?? 0) + 1, prior: state.prior ?? null, previous: null,
       toolCount: 0, usedTools: 0, toolProof: false, complete: false, offsets: [] };
@@ -164,7 +169,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       });
     }
     state.activeRoute = result.selection;
-    state.selection = { route: result.selection, summary, inputKey: messageKey(userMessages(inputMessages ?? [])) };
+    state.selection = { route: result.selection, summary, inputKey: messageKey(routeMessages(agent, inputMessages ?? [])) };
     state.pendingRequestId = summary.requestId;
     void recordSafely(agent.session.id, summary);
     return { ...result, summary };
@@ -175,7 +180,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       signal?.throwIfAborted();
       if (!state.autoEnabled) return null;
       const messages = getMessages();
-      if (!userMessages(messages).length) return null;
+      if (!routeMessages(agent, messages).length) return null;
       const before = messageKey(messages);
       const result = await prepare(agent, messages, signal);
       if (before !== messageKey(getMessages())) continue;
@@ -275,7 +280,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       if (event.type === 'step/start') {
         if (!work.stepClosed || event.data.step !== (work.step ?? 0) + 1) work.complete = false;
         work.step = event.data.step; work.stepClosed = false; work.stepAccepted = false; work.pendingTools = new Set();
-      } else if (event.type === 'user/message' && event.data?.source?.kind === 'user') {
+      } else if (event.type === 'user/message' && isRouteMessage(agent, event.data)) {
         if (work.userId) work.complete = false;
         work.userId = event.data.id; rememberOffset(work, event);
       } else if (event.type === 'assistant/attempt') {
@@ -371,14 +376,14 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     const dispose = agent.ctx.effect(() => {
       const stops = [];
       stops.push(agent.ctx.on('agent/inbox/inserted', ({ message }) => {
-        if (state.autoEnabled && message?.role === 'user' && message.source?.kind === 'user') {
+        if (state.autoEnabled && isRouteMessage(agent, message)) {
           startIdlePreflight(agent, state);
         }
       }));
       stops.push(agent.ctx.on('agent/pre-step', async ({ messages: claimedMessages, modelSelection, signal }, next) => {
         const decision = await next();
         await state.rebuildPromise;
-        const users = userMessages(decision.kind === 'enter' ? decision.messages : []);
+        const users = routeMessages(agent, decision.kind === 'enter' ? decision.messages : []);
         const inputKey = messageKey(users);
         const selectedInputChanged = Boolean(state.selection && users.length && state.selection.inputKey !== inputKey);
         const currentPlanDigest = getPlan()?.digest ?? null;
@@ -434,6 +439,10 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
         }
       }));
       stops.push(agent.ctx.on('agent/request-error', (payload, next) => handleRequestError(state, payload, next)));
+      stops.push(agent.ctx.on('agent/turn-stopping', async () => {
+        try { await restoreAuto(agent, state); }
+        catch (error) { logFailure('failed to restore Auto after completed turn', error); }
+      }));
       stops.push(agent.ctx.on('agent/error', ({ error, turn, step }) => {
         const key = stepKey(turn, step);
         let summary = state.requests.get(key);
@@ -457,9 +466,29 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     return state;
   }
 
-  const bindCreated = ctx.on('agent/created', ({ agent }) => {
+  const bindCreated = ctx.on('agent/created', async ({ agent, source }) => {
     const state = bindAgent(agent);
-    if (state.autoEnabled && userMessages(pendingMessages(agent)).length) {
+    if (source === 'startup' && agent.session.header.origin === 'subagent') {
+      const parentState = states.get(agent.session.header.parentSession);
+      const inheritedRoute = parentState?.autoEnabled &&
+        sameSelection(agent.model.current(), parentState.agent.model.current());
+      if (inheritedRoute) {
+        const previous = agent.model.current();
+        try {
+          await ctx.llm.resolveCallConfig(AUTO);
+          if (parentState.autoEnabled && sameSelection(previous, agent.model.current())) {
+            state.autoEnabled = true;
+            selectProgrammatically(agent, state, AUTO);
+            state.activeRoute = AUTO;
+            state.selection = null;
+            state.pendingRequestId = null;
+          }
+        } catch (error) {
+          logFailure('failed to enable inherited Auto routing for subagent', error);
+        }
+      }
+    }
+    if (state.autoEnabled && routeMessages(agent, pendingMessages(agent)).length) {
       void startIdlePreflight(agent, state);
     }
   });
@@ -543,7 +572,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       return;
     }
     if (event.type === 'user/message') {
-      if (event.data?.source?.kind !== 'user') return;
+      if (!isRouteMessage(state.agent, event.data)) return;
       if (work.userId) { work.complete = false; state.prior = null; }
       work.userId = event.data.id;
       rememberOffset(work, event);
@@ -621,7 +650,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
 
   for (const agent of ctx.agents.list()) {
     const state = bindAgent(agent);
-    if (state.autoEnabled && userMessages(pendingMessages(agent)).length) startIdlePreflight(agent, state);
+    if (state.autoEnabled && routeMessages(agent, pendingMessages(agent)).length) startIdlePreflight(agent, state);
   }
 
   return () => {

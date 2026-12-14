@@ -1,7 +1,8 @@
 'use strict';
 const { MAX_BYTES } = require('./extension.cjs');
 const MAX_MESSAGES = 128, MAX_TURNS = 16, MAX_BLOCKS = 64;
-const human = m => m?.role === 'user' && m.source?.kind === 'user';
+const human = (m, delegatedInput = false) => m?.role === 'user' &&
+  (m.source?.kind === 'user' || (delegatedInput && m.source?.kind === 'agent-message'));
 const assistant = m => m?.role === 'assistant' && m.source?.kind === 'model';
 
 function routeDescription(plan) {
@@ -62,7 +63,7 @@ function projectDecision(plan, request, guidance) {
   const input = request.messages;
   if (!Array.isArray(input) || !request.currentUserId) throw Error('decision_input_unavailable');
   const window = input.slice(-MAX_MESSAGES);
-  const current = window.findLastIndex(human);
+  const current = window.findLastIndex(message => human(message, request.delegatedInput));
   if (current < 0 || window[current].id !== request.currentUserId) throw Error('decision_input_unavailable');
   const latest = content(window[current]);
   if (latest.length === 0) throw Error('decision_input_unavailable');
@@ -72,7 +73,7 @@ function projectDecision(plan, request, guidance) {
   const prior = request.precedingStage;
   let end = current;
   while (end > 0) {
-    const start = window.slice(0, end).findLastIndex(human);
+    const start = window.slice(0, end).findLastIndex(message => human(message, request.delegatedInput));
     if (start < 0) { if (window.slice(0, end).some(assistant)) body.history_partial = true; break; }
     if (body.visible_conversation.length >= MAX_TURNS) { body.history_partial = true; break; }
     let turn;

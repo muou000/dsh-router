@@ -157,7 +157,8 @@ function historicalInput(turn, opts, plan) {
   }
   // Only a continuous accepted prefix can be the scored stage. Compression or a
   // replay that omits a step drops this optional evidence, leaving current routing usable.
-  const history = opts.messages.filter(m => m.role === 'assistant' || m.role === 'tool' || (m.role === 'user' && m.source?.kind === 'user'));
+  const history = opts.messages.filter(m => m.role === 'assistant' || m.role === 'tool' ||
+    (m.role === 'user' && ['user', 'agent-message'].includes(m.source?.kind)));
   const start = history.length - accepted.length - 1;
   if (start < 0 || history.at(-1)?.id !== turn.userId || accepted.some((msg,i) => history[start+i]?.id !== msg.id || history[start+i].role !== msg.role)) return null;
   return { stage: prior, messages: accepted };
@@ -165,7 +166,8 @@ function historicalInput(turn, opts, plan) {
 
 async function requestDecision(llm, plan, opts, turn, signal, benchmarkCatalog) {
   const purpose = opts.purpose === 'main' ? undefined : opts.purpose;
-  const user = opts.messages.findLast(m => m.role === 'user' && m.source?.kind === 'user');
+  const user = opts.messages.findLast(m => m.role === 'user' && (m.source?.kind === 'user' ||
+    (m.id === turn?.userId && m.source?.kind === 'agent-message')));
   const current = !purpose && turn?.userId && user?.id === turn.userId ? user : undefined;
   const native = current && turn.human?.role === 'user' ? turn.human : undefined;
   const text = (native ?? current)?.content?.filter(b => b.type === 'text').map(b => b.text).join('\n');
@@ -174,7 +176,7 @@ async function requestDecision(llm, plan, opts, turn, signal, benchmarkCatalog) 
   const messages = native ? [...(evidence?.messages ?? []),native] : [];
   const previous = continuation && !turn.toolProof ? undefined : turn?.previous;
   const result = await decide(plan, { text, purpose, continuation, previous, messages,
-    currentUserId: native?.id, precedingStage: evidence?.stage ?? null,
+    currentUserId: native?.id, delegatedInput: native?.source?.kind === 'agent-message', precedingStage: evidence?.stage ?? null,
     historyPartial: (turn?.nativeTurn ?? 1) > (evidence ? 2 : 1) }, { llm, signal, benchmarkCatalog });
   if (plan.ranking?.strategy === DOMAIN_BALANCED && !purpose) {
     const userInput = native ?? user;
