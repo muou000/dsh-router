@@ -34,6 +34,8 @@ window.__ModuleLoader__.load({
       candidates: ['Planned candidate order', '计划候选顺序'], excluded: ['Excluded candidates', '已排除候选'],
       candidate: ['Actual candidate ID', '实际候选 ID'], request: ['Request ID', '请求 ID'],
       plan: ['Plan digest', '方案摘要'], decision: ['Decision evidence', '决策依据'],
+      selection: ['Selection context', '选模上下文'], technical: ['Technical record', '技术记录'], strategy: ['Strategy', '策略'],
+      recordCount: ['records', '条记录'],
       method: ['Method', '方式'], category: ['Category', '类别'],
       simpleProbability: ['Simple-task probability', '简单任务概率'], threshold: ['Threshold', '阈值'],
       competenceScore: ['Competence', '胜任度'], applicability: ['Applicability', '适用度'],
@@ -119,9 +121,26 @@ window.__ModuleLoader__.load({
     const base = { font: 'inherit', color: 'inherit', cursor: 'pointer', border: 0, background: 'transparent' };
     const isAuto = selection => selection?.provider === 'dsh-router' && selection.model === 'auto';
 
-    const historyListStyle = { display: 'grid', gap: 10, padding: 0, margin: 0, listStyle: 'none' };
+    const historyListStyle = { display: 'grid', gap: 12, padding: 0, margin: 0, listStyle: 'none' };
     const historySoft = { color: 'var(--dsw-alias-label-secondary)', fontSize: '0.875rem' };
-    const historyRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '4px 12px' };
+    const historyRow = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '8px 16px' };
+    const historyHeader = { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: '4px 12px', marginBlockEnd: 12 };
+    const historyHeaderTitle = { margin: 0, fontSize: '1.05rem', lineHeight: 1.4, fontWeight: 650 };
+    const historyMeta = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBlockStart: 12 };
+    const historyMetaItem = { display: 'inline-flex', alignItems: 'baseline', gap: 5, minWidth: 0, padding: '4px 8px', borderRadius: 6, background: 'var(--dsh-router-history-meta-bg, var(--dsw-alias-bg-module-platform))' };
+    const historyMetaLabel = { ...historySoft, fontSize: '0.75rem' };
+    const historyCard = { padding: '14px 16px', border: '1px solid var(--dsw-alias-settings-card-stroke)', borderRadius: 'var(--dsw-radius-lg, 12px)', background: 'var(--dsw-alias-settings-card-fill)', overflowWrap: 'anywhere' };
+    const historyDetail = { marginBlockStart: 12, paddingBlockStart: 10, borderBlockStart: '1px solid var(--dsw-alias-settings-card-stroke)' };
+    const historyPanel = { marginBlockStart: 8, border: '1px solid var(--dsw-alias-settings-card-stroke)', borderRadius: 'var(--dsw-radius-md, 8px)', background: 'var(--dsh-router-history-panel-bg, var(--dsw-alias-bg-module-platform))' };
+    const historyPanelSummary = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 40, boxSizing: 'border-box', padding: '8px 10px', cursor: 'pointer', fontWeight: 600 };
+    const historyPanelBody = { padding: '0 10px 10px' };
+    const historyBadge = { display: 'inline-flex', alignItems: 'center', maxWidth: '100%', padding: '3px 8px', border: '1px solid currentColor', borderRadius: 999, fontSize: '0.75rem', lineHeight: 1.3, fontWeight: 650 };
+    const historyCodeStyle = { ...historySoft, fontSize: '0.75rem' };
+    const historyStyles = `[data-dsh-router-history] summary:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 2px; border-radius: 4px; }\n[data-dsh-router-history] code { overflow-wrap: anywhere; }`;
+    const historyBadgeTone = status => status === 'success' ? { color: 'var(--dsw-alias-state-success-label, var(--dsw-alias-label-primary))', background: 'var(--dsw-alias-settings-card-fill)' }
+      : ['failed', 'timed_out', 'no_eligible_candidates', 'exhausted'].includes(status) ? { color: 'var(--dsw-alias-state-warn-label, var(--dsw-alias-label-primary))', background: 'var(--dsw-alias-settings-card-fill)' }
+        : { color: 'var(--dsw-alias-label-secondary)', background: 'var(--dsh-router-history-meta-bg, var(--dsw-alias-bg-module-platform))' };
+    const historyFallback = { ...historySoft, display: 'inline-flex', marginBlockStart: 10, padding: '3px 8px', borderRadius: 999, background: 'var(--dsh-router-history-meta-bg, var(--dsw-alias-bg-module-platform))' };
     function historyCode(t, prefix, code) {
       const key = `${prefix}_${code}`;
       return Object.hasOwn(historyCopy, key) ? t(key) : code;
@@ -130,34 +149,43 @@ window.__ModuleLoader__.load({
       if (code == null) return null;
       const label = historyCode(t, prefix, code);
       return label === code ? h('code', null, code)
-        : h(React.Fragment, null, label, ' ', h('code', { style: historySoft }, `(${code})`));
+        : h(React.Fragment, null, label, ' ', h('code', { style: historyCodeStyle }, `(${code})`));
     }
-    function HistoryFacts({ facts }) {
-      return h('dl', { style: { display: 'grid', gridTemplateColumns: 'fit-content(44%) minmax(0, 1fr)', gap: '4px 12px', margin: '8px 0 0' } },
+    function HistoryFacts({ facts, compact = false }) {
+      return h('dl', { style: { display: 'grid', gridTemplateColumns: compact ? 'repeat(auto-fit, minmax(min(100%, 12rem), 1fr))' : 'fit-content(44%) minmax(0, 1fr)', gap: compact ? '6px 12px' : '5px 12px', margin: '8px 0 0' } },
         facts.filter(([, value]) => value != null && value !== '').map(([label, value]) => h(React.Fragment, { key: label },
           h('dt', { style: historySoft }, label), h('dd', { style: { margin: 0 } }, value))));
+    }
+    function HistoryMeta({ facts }) {
+      const visible = facts.filter(([, value]) => value != null && value !== '');
+      return visible.length ? h('div', { style: historyMeta }, visible.map(([label, value]) => h('span', { key: label, style: historyMetaItem },
+        h('span', { style: historyMetaLabel }, label), h('span', { style: { minWidth: 0 } }, value)))) : null;
+    }
+    function HistoryPanel({ title, open = false, children }) {
+      return h('details', { style: historyPanel, open }, h('summary', { style: historyPanelSummary }, title),
+        h('div', { style: historyPanelBody }, children));
     }
     function HistoryItems({ label, items, empty, ordered = false, render }) {
       if (!items?.length && !empty) return null;
       return h('div', { style: { marginBlockStart: 10 } },
-        h('strong', null, label),
-        items?.length ? h(ordered ? 'ol' : 'ul', { style: { margin: '2px 0 0', paddingInlineStart: 24 } },
+        label ? h('strong', null, label) : null,
+        items?.length ? h(ordered ? 'ol' : 'ul', { style: { display: 'grid', gap: 4, margin: label ? '6px 0 0' : 0, paddingInlineStart: 22 } },
           items.map((item, index) => h('li', { key: index }, render(item))))
-          : h('div', { style: historySoft }, empty));
+          : h('div', { style: { ...historySoft, marginBlockStart: label ? 6 : 0 } }, empty));
     }
     function TaskProfileHistory({ t, profile }) {
-      return h('div', { style: { marginBlockStart: 10 } },
-        h('strong', null, t('taskProfile')),
+      return h(HistoryPanel, { title: t('taskProfile') },
         h(HistoryFacts, { facts: [[t('taskProfileSource'), historyEvidence(t, 'source', profile.source)],
           [t('difficulty'), profile.difficulty]] }),
-        h(HistoryItems, { label: t('taskDomains'), items: profile.domains, render: domain =>
-          h(React.Fragment, null, historyEvidence(t, 'domain', domain.id), ' · ',
-            typeof domain.weight === 'number' ? `${Math.round(domain.weight * 1000) / 10}%` : null,
-            (domain.tier ?? domain.difficulty) == null ? '' : ` · ${historyCode(t, 'difficulty', domain.tier ?? domain.difficulty)}`,
-            domain.requiredCapability == null ? null : ` · ${t('requiredCapability')} ${domain.requiredCapability}`,
-            domain.essential ? ` · ${t('essential')}` : null,
-            domain.benchmarkMinimums?.length ? h(HistoryItems, { label: t('proposedMinimums'), items: domain.benchmarkMinimums,
-              render: item => h(React.Fragment, null, h('code', null, item.id), ` ≥ ${item.score}`) }) : null) }));
+        profile.domains?.length ? h(HistoryPanel, { title: t('taskDomains') },
+          h(HistoryItems, { label: null, items: profile.domains, render: domain =>
+            h(React.Fragment, null, historyEvidence(t, 'domain', domain.id), ' · ',
+              typeof domain.weight === 'number' ? `${Math.round(domain.weight * 1000) / 10}%` : null,
+              (domain.tier ?? domain.difficulty) == null ? '' : ` · ${historyCode(t, 'difficulty', domain.tier ?? domain.difficulty)}`,
+              domain.requiredCapability == null ? null : ` · ${t('requiredCapability')} ${domain.requiredCapability}`,
+              domain.essential ? ` · ${t('essential')}` : null,
+              domain.benchmarkMinimums?.length ? h(HistoryItems, { label: t('proposedMinimums'), items: domain.benchmarkMinimums,
+                render: item => h(React.Fragment, null, h('code', null, item.id), ` ≥ ${item.score}`) }) : null) })) : null);
     }
     function CandidateBenchmarkHistory({ t, position }) {
       const snapshot = position.benchmarkSnapshot;
@@ -171,78 +199,82 @@ window.__ModuleLoader__.load({
         [t('timingMetric'), historyEvidence(t, 'timing', position.timingMetric)], [t('blendedScore'), position.blendedScore],
         [t('costSource'), position.costSource && historyCode(t, 'cost_source', position.costSource)],
         [t('cost'), position.costMicros], [t('referenceCost'), position.referenceCostMicros], [t('benchmarkCost'), position.benchmarkCostMicros]];
-      return h(React.Fragment, null,
+      const hasDetails = position.reasonCodes?.length || facts.some(([, value]) => value != null) || position.benchmarkEvidence?.length;
+      return hasDetails ? h(HistoryPanel, { title: t('benchmarkEvidence') },
         position.reasonCodes?.length ? h('div', { style: historySoft }, position.reasonCodes.map(code => historyCode(t, 'reason', code)).join(' · ')) : null,
         facts.some(([, value]) => value != null) ? h(HistoryFacts, { facts }) : null,
-        h(HistoryItems, { label: t('benchmarkEvidence'), items: position.benchmarkEvidence, render: evidence => h(React.Fragment, null,
+        h(HistoryItems, { label: null, items: position.benchmarkEvidence, render: evidence => h(React.Fragment, null,
           historyEvidence(t, 'domain', evidence.domain), ' · ', evidence.benchmarkId && h('code', null, evidence.benchmarkId),
           h(HistoryFacts, { facts: [[t('benchmarkScore'), evidence.score], [t('difficultyTier'), historyCode(t, 'difficulty', evidence.tier)],
              [t('requiredScore'), evidence.threshold ?? evidence.requiredScore],
              [t('thresholdSource'), historyEvidence(t, 'threshold_source', evidence.thresholdSource)], [t('capabilityScore'), evidence.capability],
-            [t('taskTime'), evidence.taskSeconds], [t('turnsPerTask'), evidence.turnsPerTask]] })) }));
+            [t('taskTime'), evidence.taskSeconds], [t('turnsPerTask'), evidence.turnsPerTask]] })) })) : null;
     }
     function HistoryDetails({ row, t }) {
       const decision = row.decision;
       const ranking = row.ranking;
       const domainBalanced = ranking?.strategy === 'domain_balanced';
-      return h('details', { style: { marginBlockStart: 8 } },
-        h('summary', { style: { cursor: 'pointer' } }, t('details')),
-        h(HistoryItems, { label: t('attempts'), items: row.attempts, empty: t('noAttempts'), ordered: true,
-          render: item => h(React.Fragment, null, h('code', null, item.id), ' — ', historyCode(t, 'outcome', item.outcome),
-            item.code ? h('code', { style: historySoft }, ` (${item.code})`) : null) }),
-        h(HistoryFacts, { facts: [[t('source'), historyEvidence(t, 'source', row.source)],
-          [t('reasons'), row.reasonCodes?.length ? row.reasonCodes.map((reason, i) => h(React.Fragment, { key: i },
-            i ? ', ' : null, historyEvidence(t, 'reason', reason))) : null],
-          [t('candidate'), row.actualCandidate && h('code', null, row.actualCandidate)]] }),
-        h(HistoryItems, { label: t('candidates'), items: row.ledger, ordered: true, render: id => h('code', null, id) }),
-        h(HistoryItems, { label: t('excluded'), items: row.exclusions,
-          render: item => h(React.Fragment, null, h('code', null, item.id), ' — ',
-            historyEvidence(t, 'reason', item.reason)) }),
-        decision ? h('div', { style: { marginBlockStart: 10 } },
-          h('strong', null, t('decision')),
-          h(HistoryFacts, { facts: [[t('method'), decision.method], [t('category'), decision.category],
-            ...['simpleProbability', 'threshold', 'competenceScore', 'applicability'].map(key => [t(key), decision[key]])] }),
-          decision.protection ? h('div', null, t('protection')) : null) : null,
-        ranking ? h('div', { style: { marginBlockStart: 10 } },
-          h('strong', null, `${t('ranking')}: `), domainBalanced ? historyEvidence(t, 'strategy', ranking.strategy) : ranking.strategy,
-          (domainBalanced && (ranking.domain || ranking.qualityTolerance != null) || ranking.preferredCandidateId) ? h(HistoryFacts, { facts: [
-            [t('domain'), domainBalanced ? historyEvidence(t, 'domain', ranking.domain) : null],
-            [t('qualityTolerance'), domainBalanced ? ranking.qualityTolerance : null],
-            [t('preferred'), ranking.preferredCandidateId],
-          ] }) : null,
-          ranking.taskProfile ? h(TaskProfileHistory, { t, profile: ranking.taskProfile }) : null,
-          h(HistoryItems, { label: t('requiredScore'), items: ranking.appliedMinimums, render: item => h(React.Fragment, null,
-             historyEvidence(t, 'domain', item.domain), item.group ? ` (${item.group})` : '', ' · ',
-             h('code', null, item.benchmarkId), ` ≥ ${item.threshold} · `, historyEvidence(t, 'threshold_source', item.thresholdSource)) }),
-           h(HistoryItems, { items: ranking.positions, ordered: true, render: position => {
-            if (!domainBalanced) {
-              const facts = [position.reasonCodes?.join(', '), position.quality == null ? null : `${t('quality')}: ${position.quality}`,
-                position.costMicros == null ? null : `${t('cost')}: ${position.costMicros}`].filter(Boolean);
+      const hasSelection = row.source || row.reasonCodes?.length || row.actualCandidate || decision;
+      return h('details', { style: historyDetail },
+        h('summary', { style: { ...historySoft, cursor: 'pointer' } }, t('details')),
+        h('div', null,
+          h(HistoryPanel, { title: t('attempts'), open: row.attempts?.length > 1 },
+            h(HistoryItems, { label: null, items: row.attempts, empty: t('noAttempts'), ordered: true,
+              render: item => h(React.Fragment, null, h('code', null, item.id), ' — ', historyCode(t, 'outcome', item.outcome),
+                item.code ? h('code', { style: historyCodeStyle }, ` (${item.code})`) : null) })),
+          hasSelection ? h(HistoryPanel, { title: t('selection'), open: Boolean(decision) },
+            h(HistoryFacts, { facts: [[t('source'), historyEvidence(t, 'source', row.source)],
+              [t('reasons'), row.reasonCodes?.length ? row.reasonCodes.map((reason, i) => h(React.Fragment, { key: i },
+                i ? ', ' : null, historyEvidence(t, 'reason', reason))) : null],
+              [t('candidate'), row.actualCandidate && h('code', null, row.actualCandidate)]] }),
+            h(HistoryItems, { label: t('candidates'), items: row.ledger, ordered: true, render: id => h('code', null, id) }),
+            h(HistoryItems, { label: t('excluded'), items: row.exclusions,
+              render: item => h(React.Fragment, null, h('code', null, item.id), ' — ',
+                historyEvidence(t, 'reason', item.reason)) }),
+            decision ? h('div', { style: { marginBlockStart: 12, paddingBlockStart: 10, borderBlockStart: '1px solid var(--dsw-alias-settings-card-stroke)' } },
+              h('strong', null, t('decision')),
+              h(HistoryFacts, { facts: [[t('method'), decision.method], [t('category'), decision.category],
+                ...['simpleProbability', 'threshold', 'competenceScore', 'applicability'].map(key => [t(key), decision[key]])] }),
+              decision.protection ? h('div', { style: { ...historySoft, marginBlockStart: 8 } }, t('protection')) : null) : null) : null,
+          ranking ? h(HistoryPanel, { title: t('ranking') },
+            h(HistoryFacts, { facts: [[t('strategy'), domainBalanced ? historyEvidence(t, 'strategy', ranking.strategy) : ranking.strategy],
+              [t('domain'), domainBalanced ? historyEvidence(t, 'domain', ranking.domain) : null],
+              [t('qualityTolerance'), domainBalanced ? ranking.qualityTolerance : null],
+              [t('preferred'), ranking.preferredCandidateId]] }),
+            ranking.taskProfile ? h(TaskProfileHistory, { t, profile: ranking.taskProfile }) : null,
+            h(HistoryItems, { label: t('requiredScore'), items: ranking.appliedMinimums, render: item => h(React.Fragment, null,
+              historyEvidence(t, 'domain', item.domain), item.group ? ` (${item.group})` : '', ' · ',
+              h('code', null, item.benchmarkId), ` ≥ ${item.threshold} · `, historyEvidence(t, 'threshold_source', item.thresholdSource)) }),
+            h(HistoryItems, { label: t('candidates'), items: ranking.positions, ordered: true, render: position => {
+              if (!domainBalanced) {
+                const facts = [position.reasonCodes?.join(', '), position.quality == null ? null : `${t('quality')}: ${position.quality}`,
+                  position.costMicros == null ? null : `${t('cost')}: ${position.costMicros}`].filter(Boolean);
+                return h(React.Fragment, null, h('code', null, position.id), ` (${position.group})`,
+                  facts.length ? h('div', { style: historySoft }, facts.join(', ')) : null);
+              }
               return h(React.Fragment, null, h('code', null, position.id), ` (${position.group})`,
-                facts.length ? h('div', { style: historySoft }, facts.join(', ')) : null);
-            }
-            return h(React.Fragment, null, h('code', null, position.id), ` (${position.group})`,
-              h(CandidateBenchmarkHistory, { t, position }));
-          } })) : null,
-        h(HistoryFacts, { facts: [[t('request'), h('code', null, row.requestId)],
-          [t('plan'), row.planDigest && h('code', null, row.planDigest)]] }));
+                h(CandidateBenchmarkHistory, { t, position }));
+            } }),
+          ) : null,
+          h(HistoryPanel, { title: t('technical') },
+            h(HistoryFacts, { facts: [[t('request'), h('code', null, row.requestId)],
+              [t('plan'), row.planDigest && h('code', null, row.planDigest)]] }))));
     }
     function HistoryReceipt({ row, t }) {
       const route = row.actualRoute;
       const differentGroup = Boolean(row.actualGroup && row.actualGroup !== row.group);
       const pooled = row.ranking?.positions?.some(position => position.reasonCodes?.includes('task_profile_compares_both_groups'));
+      const tone = historyBadgeTone(row.status);
       const summary = [[t('plannedGroup'), historyCode(t, 'group', row.group)],
         [t('actualGroup'), differentGroup ? historyCode(t, 'group', row.actualGroup) : null],
         [t('turn'), row.turn], [t('step'), row.step]];
-      return h('li', { style: { padding: 12, border: '1px solid var(--dsw-alias-settings-card-stroke)',
-        borderRadius: 'var(--dsw-radius-md, 8px)', background: 'var(--dsw-alias-settings-card-fill)', overflowWrap: 'anywhere' } },
+      return h('li', { style: { ...historyCard, borderInlineStart: `3px solid ${tone.color}` } },
         h('div', { style: historyRow },
-          h('h3', { style: { margin: 0, fontSize: '1rem' } }, route?.model ?? t(row.actualCandidate ? 'legacyModel' : 'noModel')),
-          h('strong', null, historyCode(t, 'outcome', row.status))),
-        route ? h('div', { style: historySoft }, `${t('provider')}: ${route.provider}`,
-          route.reasoningEffort ? ` · ${t('effort')}: ${route.reasoningEffort}` : null) : null,
-        h(HistoryFacts, { facts: summary }),
-        differentGroup && !pooled || row.attempts?.length > 1 ? h('div', { style: historySoft }, t('fallback')) : null,
+          h('div', { style: { minWidth: 0, flex: '1 1 16rem' } },
+            h('h3', { style: { margin: 0, fontSize: '1rem', lineHeight: 1.4 } }, route?.model ?? t(row.actualCandidate ? 'legacyModel' : 'noModel'))),
+          h('span', { style: { ...historyBadge, ...tone } }, historyCode(t, 'outcome', row.status))),
+        h(HistoryMeta, { facts: [[t('provider'), route?.provider], [t('effort'), route?.reasoningEffort], ...summary] }),
+        differentGroup && !pooled || row.attempts?.length > 1 ? h('span', { style: historyFallback }, t('fallback')) : null,
         h(HistoryDetails, { row, t }));
     }
 
@@ -264,19 +296,24 @@ window.__ModuleLoader__.load({
         }).catch(() => { if (current) setView({ status: 'error' }); });
         return () => { current = false; };
       }, [available, allowed, retry, run, running]);
+      let content;
+      if (!available || !allowed) content = h('p', { style: { ...historySoft, margin: 0 } }, t('historyRestricted'));
+      else if (!view) content = h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('loading'));
+      else if (view.status === 'error') content = h(React.Fragment, null,
+        h('p', { role: 'alert' }, t('unavailable')),
+        h('button', { type: 'button', style: buttonStyle,
+          onClick: () => { setView(null); setRetry(value => value + 1); } }, t('retry')));
+      else if (view.records.length) content = h(React.Fragment, null,
+        h('header', { style: historyHeader },
+          h('h2', { style: historyHeaderTitle }, t('history')),
+          h('span', { style: historySoft }, `${view.records.length} ${t('recordCount')}`)),
+        h('ul', { role: 'list', style: historyListStyle },
+          view.records.map(row => h(HistoryReceipt, { key: row.requestId, row, t }))));
+      else content = h('p', { style: { ...historySoft, margin: 0 } }, t('empty'));
       return h('section', { 'aria-label': t('history'), 'data-dsh-router-history': 'true',
-        style: { width: '100%', maxWidth: '48rem', boxSizing: 'border-box', marginInline: 'auto', padding: '16px' } },
-        !available || !allowed ? h('p', { style: { ...historySoft, margin: 0 } }, t('historyRestricted'))
-          : !view ? h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('loading'))
-            : view.status === 'error' ? h(React.Fragment, null,
-              h('p', { role: 'alert' }, t('unavailable')),
-              h('button', { type: 'button', style: buttonStyle,
-                onClick: () => { setView(null); setRetry(value => value + 1); } }, t('retry')))
-              : view.records.length ? h('ul', { role: 'list', style: historyListStyle },
-                view.records.map(row => h(HistoryReceipt, { key: row.requestId, row, t })))
-                : h('p', { style: { ...historySoft, margin: 0 } }, t('empty')));
+        style: { width: '100%', maxWidth: '52rem', boxSizing: 'border-box', marginInline: 'auto', padding: '16px' } },
+        h('style', null, historyStyles), content);
     }
-
     function SetupHint({ store, mirror, t }) {
       const active = isAuto(useSnapshot(store).current);
       const settings = useSnapshot(mirror);
