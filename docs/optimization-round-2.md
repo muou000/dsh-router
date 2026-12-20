@@ -40,10 +40,10 @@
 
 ## 发布状态
 
-本轮仍未推送 GitHub/npm：
+本轮已通过 GitHub Actions 的 npm trusted publishing 发布 `@muou000/dsh-router@0.3.16`：
 
-1. main 集成仍有一个工具 fixture 阻塞；
-2. shortlist 只完成离线评估，尚未证明质量等价；
-3. 当前 npm registry `whoami` 返回 401，需要维护者登录或配置可信发布流程。
+1. main 集成在第三轮已通过：工具 fixture 改为 rc.4 合法的 `pwsh` + `Get-Location`，冷恢复断言也按真实 `Failed`/`Cancelled` 语义修正；
+2. shortlist 只完成离线评估，尚未证明质量等价，因此没有进入生产路由；
+3. 本地 `npm whoami` 曾返回 401，但 GitHub Actions OIDC trusted publishing 成功，registry 下载校验也成功。
 
-下一轮优先处理工具 fixture 语义和 shadow shortlist；通过完整集成与发布前审查后，再决定 bump 版本并发布。
+第三轮完成后，GitHub `main` 已推送到提交 `0340b13`，标签 `v0.3.16` 已推送；GitHub Actions verify/publish/check-registry 全部成功。
