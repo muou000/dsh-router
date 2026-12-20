@@ -74,8 +74,9 @@ module.exports = async function runScenarios({ evaluate, rpc, click, until, rows
     await until('native Trajectory ledger', () => check(`document.querySelector('[data-trajectory-scroll]')?.offsetWidth`));
     assert.equal(await check(`document.querySelector('[data-dsh-router-history]')`), false);
     await click(routing, 'native Routing history tab');
-    await until('routing history finishes loading', () => check(`${panel}?.querySelector('[role=list], [role=alert]') ||
-      /No automatic routing records|还没有自动路由记录/.test(${panel}?.innerText ?? '')`));
+    await until('routing history finishes loading', () => check(`${panel}?.getAttribute('aria-busy') === 'false' && (${panel}?.querySelector('[role=list], [role=alert]') ||
+      /No automatic routing records|还没有自动路由记录/.test(${panel}?.innerText ?? ''))`));
+    assert.equal(await evaluate(`${panel}?.getAttribute('aria-busy')`), 'false', 'routing history must clear pending state');
     const error = await evaluate(`${panel}?.querySelector('[role=alert]')?.innerText ?? null`);
     assert.equal(error, null, 'routing history must render the read result');
     assert.equal(await evaluate(`(${routing}).getAttribute('aria-selected')`), 'true');

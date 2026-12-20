@@ -165,12 +165,26 @@ window.__ModuleLoader__.load({
       return h('details', { style: historyPanel, open }, h('summary', { style: historyPanelSummary }, title),
         h('div', { style: historyPanelBody }, children));
     }
+    function historyItemKey(item, index) {
+      if (item && typeof item === 'object') {
+        const parts = ['id', 'domain', 'benchmarkId', 'group', 'reason']
+          .filter(key => item[key] != null).map(key => `${key}:${String(item[key])}`);
+        return parts.length ? parts.join('|') : JSON.stringify(item) || `object:${index}`;
+      }
+      return `${typeof item}:${String(item)}`;
+    }
     function HistoryItems({ label, items, empty, ordered = false, render }) {
       if (!items?.length && !empty) return null;
+      const keys = new Map();
+      const rows = items?.map((item, index) => {
+        const base = historyItemKey(item, index);
+        const occurrence = keys.get(base) ?? 0;
+        keys.set(base, occurrence + 1);
+        return h('li', { key: `${base}|${occurrence}` }, render(item));
+      });
       return h('div', { style: { marginBlockStart: 10 } },
         label ? h('strong', null, label) : null,
-        items?.length ? h(ordered ? 'ol' : 'ul', { style: { display: 'grid', gap: 4, margin: label ? '6px 0 0' : 0, paddingInlineStart: 22 } },
-          items.map((item, index) => h('li', { key: index }, render(item))))
+        items?.length ? h(ordered ? 'ol' : 'ul', { style: { display: 'grid', gap: 4, margin: label ? '6px 0 0' : 0, paddingInlineStart: 22 } }, rows)
           : h('div', { style: { ...historySoft, marginBlockStart: label ? 6 : 0 } }, empty));
     }
     function TaskProfileHistory({ t, profile }) {
@@ -283,17 +297,28 @@ window.__ModuleLoader__.load({
       const running = useSession(snapshot => snapshot.running);
       const [retry, setRetry] = React.useState(0);
       const [view, setView] = React.useState(null);
+      const [pending, setPending] = React.useState(false);
       React.useEffect(() => {
         if (!available || !allowed) {
+          setPending(false);
           setView(null);
           return;
         }
         let current = true;
+        setPending(true);
         Promise.resolve().then(run).then(response => {
-          if (current) setView(response?.ok && Array.isArray(response.value)
-            ? { status: 'ready', records: response.value }
-            : { status: 'error' });
-        }).catch(() => { if (current) setView({ status: 'error' }); });
+          if (current) {
+            setView(response?.ok && Array.isArray(response.value)
+              ? { status: 'ready', records: response.value }
+              : { status: 'error' });
+            setPending(false);
+          }
+        }).catch(() => {
+          if (current) {
+            setView({ status: 'error' });
+            setPending(false);
+          }
+        });
         return () => { current = false; };
       }, [available, allowed, retry, run, running]);
       let content;
@@ -310,7 +335,8 @@ window.__ModuleLoader__.load({
         h('ul', { role: 'list', style: historyListStyle },
           view.records.map(row => h(HistoryReceipt, { key: row.requestId, row, t }))));
       else content = h('p', { style: { ...historySoft, margin: 0 } }, t('empty'));
-      return h('section', { 'aria-label': t('history'), 'data-dsh-router-history': 'true',
+      return h('section', { 'aria-label': t('history'), 'aria-busy': pending ? 'true' : 'false',
+        'data-dsh-router-history': 'true',
         style: { width: '100%', maxWidth: '52rem', boxSizing: 'border-box', marginInline: 'auto', padding: '16px' } },
         h('style', null, historyStyles), content);
     }

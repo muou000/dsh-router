@@ -18,6 +18,14 @@ const add = (plan, model) => client.addCandidate(plan, undefined, route(model));
 const publish = (plan, edits = client.emptyRankingEdits) => structuredClone(
   client.planToPublish(plan, key => key, client.rankingEditsFor(plan, edits)));
 
+test('History exposes pending state and stable composite item keys', () => {
+  const history = source.slice(source.indexOf('function historyItemKey'), source.indexOf('function SetupHint'));
+  assert.match(history, /function historyItemKey\(/);
+  assert.doesNotMatch(history, /key: index/);
+  assert.match(history, /setPending\(true\)/);
+  assert.match(history, /'aria-busy': pending \? 'true' : 'false'/);
+});
+
 test('DSH 0.3 registers the router settings section and loads the models catalog', async () => {
   let entry;
   runInNewContext(source, { window: { __ModuleLoader__: { load(value) { entry = value; } } } });

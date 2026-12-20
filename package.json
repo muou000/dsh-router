@@ -1,6 +1,6 @@
 {
   "name": "@muou000/dsh-router",
-  "version": "0.3.17",
+  "version": "0.3.18",
   "description": "Session-local automatic model selection for DeepSeek Harness",
   "repository": {
     "type": "git",
@@ -38,6 +38,8 @@
     "docs/optimization-round-2.md",
     "docs/guidance-shadow.md",
     "docs/optimization-round-4.md",
+    "docs/optimization-round-5.md",
+    "docs/optimization-round-6.md",
     "docs/domain-benchmark-routing.md",
     "docs/research/artificial-analysis-task-metrics.md",
     "docs/research/multidomain-routing-formula.md",
