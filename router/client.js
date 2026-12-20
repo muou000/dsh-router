@@ -437,6 +437,8 @@ window.__ModuleLoader__.load({
       snapshotStatusDenied: ['You do not have permission to view snapshot status.', '您没有查看快照状态的权限。'],
       aaVariant: ['Snapshot variant', '快照变体'],
       aaSnapshotDate: ['Snapshot date', '快照日期'],
+       snapshotInputPrice: ['Snapshot input price (microunits per million)', '快照输入价格（微单位/百万令牌）'],
+       snapshotOutputPrice: ['Snapshot output price (microunits per million)', '快照输出价格（微单位/百万令牌）'],
       aaSource: ['Source', '来源'],
       aaEffort: ['Snapshot reasoning effort', '快照推理强度'],
       aaBenchmarkCount: ['Benchmarks in the snapshot', '快照覆盖的评测数'],
@@ -451,12 +453,10 @@ window.__ModuleLoader__.load({
       aaOverrides: ['A manually entered benchmark row replaces the snapshot row for that ID. Manual prices override snapshot prices.', '同一评测 ID 的手工记录将替换整条快照记录。手工报价优先于快照报价。'],
       benchmarksHint: ['Paste a JSON array such as [{"id":"frontiercode-aa-2.0","score":62.5,"taskSeconds":40,"timingMetric":"aa-benchmark-estimated","inputTokensPerTask":5000,"outputTokensPerTask":1000}]. Provide taskSeconds with timingMetric and provide both token counts together. Optional fields turnsPerTask and taskCostMicros record average turns and benchmark cost. For timing use aa-index-estimated for the Intelligence Index, or aa-benchmark-estimated or aa-benchmark-wall-clock for a domain benchmark.', '可粘贴 JSON 数组，例如 [{"id":"frontiercode-aa-2.0","score":62.5,"taskSeconds":40,"timingMetric":"aa-benchmark-estimated","inputTokensPerTask":5000,"outputTokensPerTask":1000}]。taskSeconds 与 timingMetric 须同时填写，输入与输出令牌数亦须同时填写。turnsPerTask 和 taskCostMicros 可分别记录每任务平均轮数与评测费用。综合指数使用 aa-index-estimated，专项评测使用 aa-benchmark-estimated 或 aa-benchmark-wall-clock。'],
       benchmarksError: ['Enter up to 64 unique benchmark IDs with finite scores. Times must be positive and paired with a valid timing metric. Token counts and turns must be finite and nonnegative. Task costs must be integers from 0 to 9007199254740991.', '请输入最多 64 个不同的评测 ID 及其有限分数。正的任务耗时须配有适用的耗时指标。令牌数和轮数须为非负有限数字。任务费用须为 0 到 9007199254740991 的整数。'],
-      inputPriceMicrosPerMillion: ['Input price override (microunits per million tokens)', '自定义输入价格（微单位/百万令牌）'],
-      outputPriceMicrosPerMillion: ['Output price override (microunits per million tokens)', '自定义输出价格（微单位/百万令牌）'],
-      defaultInputPriceMicrosPerMillion: ['Default input price (microunits per million tokens)', '默认输入价格（微单位/百万令牌）'],
-      defaultOutputPriceMicrosPerMillion: ['Default output price (microunits per million tokens)', '默认输出价格（微单位/百万令牌）'],
-      priceHint: ['Overrides take precedence over the candidate’s configured defaults. The built-in DeepSeek API rates use USD. For other routes, enter the provider’s listed rates or leave unknown prices blank. 1500000 means $1.50 per million tokens. Enter 0 only for a known free rate.', '自定义费率优先于候选的默认费率。内置 DeepSeek API 费率采用美元。其他线路可填写供应商公布的费率，未知时留空。1500000 表示每百万令牌 1.50 美元。确认免费时填 0。'],
-      priceError: ['Enter a nonnegative whole number no greater than 9007199254740991.', '请输入不超过 9007199254740991 的非负整数。'],
+       providerPricing: ['Provider price multipliers', '供应商价格倍率'],
+       providerPricingHint: ['Set a multiplier for each selected provider. Snapshot prices are multiplied for request and per-task cost estimates; 1 means unchanged.', '按已选供应商设置价格倍率。快照价格会同时乘到请求与每任务成本估算；1 表示不变。'],
+       providerPricingUnit: ['Multiplier (0–1000)', '倍率（0–1000）'],
+       priceMultiplierError: ['Enter a finite multiplier from 0 to 1000 with at most 6 decimal places.', '请输入 0 到 1000 之间、最多 6 位小数的有限倍率。'],
       fixedQuote: ['The configured fixed request quote overrides both prices (microunits):', '已配置的单次请求固定报价覆盖上述两种费率（微单位）：'],
       evidenceInvalid: ['Needs correction', '需要修正'],
       rankingInvalid: ['Correct the ranking fields before publishing.', '请修正排序相关字段后再发布。'],
@@ -622,11 +622,10 @@ window.__ModuleLoader__.load({
       const used = new Set([...candidatePoolIds(plan), plan.ranking?.anchor]);
       return plan.candidates.filter(candidate => used.has(candidate.id));
     }
-    const overridePriceFields = ['inputPriceMicrosPerMillion', 'outputPriceMicrosPerMillion'];
-    const defaultPriceFields = ['defaultInputPriceMicrosPerMillion', 'defaultOutputPriceMicrosPerMillion'];
-    // Saved defaults remain readable for compatibility; only one price pair is editable.
-    const candidateFields = ['aaModelId', 'benchmarks', ...overridePriceFields];
-    const emptyRankingEdits = { candidates: {} };
+    // Imported benchmark snapshots remain the source of evaluation and base prices.
+    // Manual benchmark and absolute-price fields are intentionally not editable.
+    const candidateFields = ['aaModelId'];
+    const emptyRankingEdits = { candidates: {}, providerPriceMultipliers: {} };
     const benchmarkId = /^[a-z0-9][a-z0-9.-]{0,127}$/;
     const intelligenceIndexId = /^intelligence-index-v\d+\.\d+(?:\.\d+)?$/;
     const domainTimingMetrics = new Set(['aa-benchmark-estimated', 'aa-benchmark-wall-clock']);
@@ -674,6 +673,12 @@ window.__ModuleLoader__.load({
       if (raw === undefined) return { text: current === undefined ? '' : format(current), value: current };
       const value = parse(raw.trim());
       return { text: raw, value, error: value === null ? invalid : undefined };
+    }
+    function parsePriceMultiplier(text) {
+      if (!text) return undefined;
+      if (!/^\d+(?:[.,]\d{1,6})?$/.test(text)) return null;
+      const value = Number(text.replace(',', '.'));
+      return Number.isFinite(value) && value >= 0 && value <= 1000 ? Number(value.toFixed(6)) : null;
     }
     function decisionTimeoutField(decision, raw) {
       if (decision?.type !== 'model' && decision?.type !== 'extension') return null;
@@ -727,6 +732,17 @@ window.__ModuleLoader__.load({
         }
         candidates.set(candidate.id, fields);
       }
+      const configured = new Map((plan?.providerPriceMultipliers ?? []).map(entry => [entry.provider, entry.multiplier]));
+      const multiplierEdits = edits.providerPriceMultipliers ?? {};
+      const providers = [...new Set([...(plan?.candidates ?? []).map(candidate => candidate.provider), ...configured.keys()])].sort();
+      const providerPriceMultipliers = new Map();
+      for (const provider of providers) {
+        const raw = Object.hasOwn(multiplierEdits, provider) ? multiplierEdits[provider] : undefined;
+        const field = editedField(raw, configured.get(provider), 'priceMultiplierError', parsePriceMultiplier);
+        providerPriceMultipliers.set(provider, { provider, ...field });
+        invalid ||= Boolean(field.error);
+        dirty ||= raw !== undefined && field.value !== configured.get(provider);
+      }
       if (scored) {
         // Legacy pools may contain unscored candidates. Only require a usable
         // rating in the pool and, for guarded pricing, a rated anchor.
@@ -739,7 +755,7 @@ window.__ModuleLoader__.load({
           }
         }
       }
-      return { domainBalanced, benchmarkSettings, benchmarkSettingsDirty, candidates, ratings, invalid, dirty };
+      return { domainBalanced, benchmarkSettings, benchmarkSettingsDirty, candidates, ratings, providerPriceMultipliers, invalid, dirty };
     }
     function withRankingStrategy(plan, strategy, original) {
       if (strategy === (original?.strategy ?? 'manual')) return { ...plan, ranking: original };
@@ -908,8 +924,8 @@ window.__ModuleLoader__.load({
         h('strong', null, t('aaEvidence')),
         h(HistoryFacts, { facts: [[t('aaSource'), 'Artificial Analysis'], [t('aaVariant'), snapshot.modelId],
           [t('aaEffort'), snapshot.effort], [t('aaSnapshotDate'), snapshot.snapshotDate], [t('aaBenchmarkCount'), snapshot.benchmarks?.length],
-          [t('defaultInputPriceMicrosPerMillion'), snapshot.inputPriceMicrosPerMillion],
-          [t('defaultOutputPriceMicrosPerMillion'), snapshot.outputPriceMicrosPerMillion]] }),
+          [t('snapshotInputPrice'), snapshot.inputPriceMicrosPerMillion],
+          [t('snapshotOutputPrice'), snapshot.outputPriceMicrosPerMillion]] }),
         snapshot.benchmarks?.length ? h('details', null,
           h('summary', { style: { cursor: 'pointer' } }, t('aaSnapshotData')),
           h('pre', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', margin: 0 } }, JSON.stringify(snapshot.benchmarks, null, 2))) : null,
@@ -959,18 +975,13 @@ window.__ModuleLoader__.load({
           ['matched', 'missing', 'ambiguous', 'variants'].includes(snapshot.status)
             ? h('span', { style: hintStyle }, ` · ${t({ matched: 'aaMatched', missing: 'aaMissing', ambiguous: 'aaAmbiguous', variants: 'aaVariants' }[snapshot.status])}`,
               snapshot.status === 'variants' ? ` (${snapshot.alternatives.length})` : null) : null),
-        h('div', { style: { ...stack, marginBlockStart: 8 } },
-          automatic && candidate.reasoningEffort === undefined && reasoning?.efforts?.length
-            ? h('p', { style: hintStyle }, t('aaOverrideEffortHint')) : null,
-          input('aaModelId', { spellCheck: false, hint: t('aaModelIdHint') }),
-          aliasEdit && !checked && !aliasEdit.error && (aliasEdit.value ?? '') !== storedVariant
-            ? h('div', null, h(Button, { onClick: () => setCheckedAlias({ text: aliasEdit.text }) }, t('applyAaModelId'))) : null,
-          h(SnapshotEvidence, { t, snapshot, reasoning }),
-          input('benchmarks', { multiline: true, rows: 4, spellCheck: false, hint: t('benchmarksHint') }),
-          defaultPriceFields.some(key => candidate[key] !== undefined) ? h('p', { style: hintStyle },
-            `${t('savedDefaults')}: ${defaultPriceFields.map(key => candidate[key] ?? t('unknown')).join(' / ')}`) : null,
-          h('div', { style: metricGrid }, overridePriceFields.map(key => input(key, { inputMode: 'numeric' }))),
-          candidate.quoteMicros === undefined ? null : h('p', { style: hintStyle }, `${t('fixedQuote')} ${candidate.quoteMicros}`)));
+          h('div', { style: { ...stack, marginBlockStart: 8 } },
+            automatic && candidate.reasoningEffort === undefined && reasoning?.efforts?.length
+              ? h('p', { style: hintStyle }, t('aaOverrideEffortHint')) : null,
+            input('aaModelId', { spellCheck: false, hint: t('aaModelIdHint') }),
+            aliasEdit && !checked && !aliasEdit.error && (aliasEdit.value ?? '') !== storedVariant
+              ? h('div', null, h(Button, { onClick: () => setCheckedAlias({ text: aliasEdit.text }) }, t('applyAaModelId'))) : null,
+          h(SnapshotEvidence, { t, snapshot, reasoning })));
     }
     const metricGrid = { ...stack, gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 11rem), 1fr))' };
     function StrategySelect({ t, strategy, original, onChange }) {
@@ -979,38 +990,38 @@ window.__ModuleLoader__.load({
       return h(Select, { label: t('autoRanking'), value: strategy, onChange },
         [...strategies].map(value => option(value, t(`strategy_${value}`))));
     }
-    function BenchmarkFields({ t, plan, catalog, catalogSettled, rankingEdits, editBenchmarkSetting, editCandidate, lookupBenchmark, snapshotImport }) {
-      const { domainBalanced, benchmarkSettings, benchmarkSettingsDirty } = rankingEdits;
+    function BenchmarkFields({ t, plan, catalog, catalogSettled, rankingEdits, editCandidate, lookupBenchmark, snapshotImport }) {
+      const { domainBalanced } = rankingEdits;
       const candidates = activeCandidates(plan).filter(candidate => candidate.id !== plan.ranking?.anchor
         || plan.regular.includes(candidate.id) || plan.primary.includes(candidate.id) || rankingEdits.candidates.has(candidate.id));
       const disclosure = useOpenOnError(rankingEdits.invalid);
-      const hasManualScores = candidates.some(candidate => {
-        const edit = rankingEdits.candidates.get(candidate.id)?.benchmarks;
-        return (edit ? edit.value : candidate.benchmarks)?.length > 0;
-      });
       return h(SettingsCard, { title: t('benchmarkSettings') },
-        !domainBalanced && (rankingEdits.candidates.size || benchmarkSettingsDirty)
-          ? h('p', { style: hintStyle }, t('pendingDomainEdits')) : null,
-        h(SnapshotImport, { ...snapshotImport, t, warnMissing: domainBalanced && !hasManualScores }),
+        h(SnapshotImport, { ...snapshotImport, t, warnMissing: domainBalanced }),
         domainBalanced || rankingEdits.candidates.size ? h('details', { ref: disclosure, style: { paddingBlockStart: 12, borderBlockStart: settingsBorder } },
           h('summary', { style: { cursor: 'pointer' } }, t('advanced'),
             rankingEdits.invalid ? ` · ${t('evidenceInvalid')}` : null),
           h('div', { style: { ...stack, marginBlockStart: 12 } },
           h('p', { style: hintStyle }, t('advancedHint')),
-          domainBalanced ? benchmarkSettingKeys.map(key => h(DraftField, {
-            key, label: t(key), value: benchmarkSettings[key].text, multiline: true, rows: 3, spellCheck: false,
-            hint: t(key + 'Hint'), error: benchmarkSettings[key].error && t(benchmarkSettings[key].error),
-            onChange: text => editBenchmarkSetting(key, text),
-          })) : null,
+
           h('strong', null, t('evidence')),
           h('p', { style: hintStyle }, t(candidates.length ? 'evidenceHint' : 'noEvidenceCandidates')),
           candidates.length ? h(React.Fragment, null,
-            h('p', { style: hintStyle }, t('benchmarkCoverage')),
-            h('p', { style: hintStyle }, t('priceHint'))) : null,
+            h('p', { style: hintStyle }, t('benchmarkCoverage'))) : null,
           candidates.map(candidate => h(CandidateEvidence, { key: candidate.id, t, candidate, plan, automatic: domainBalanced, catalog, catalogSettled,
             fields: rankingEdits.candidates.get(candidate.id), edit: editCandidate, lookupBenchmark })))) : null);
     }
-    function PlanFields({ t, plan, change, catalog, ranking, decisionTimeout, editDecisionTimeout }) {
+    function ProviderPriceFields({ t, ranking, editProviderPrice }) {
+  const fields = [...(ranking.rankingEdits.providerPriceMultipliers?.values() ?? [])];
+  if (!fields.length) return null;
+  return h(SettingsCard, { title: t('providerPricing') },
+    h('p', { style: hintStyle }, t('providerPricingHint')),
+    h('div', { style: metricGrid }, fields.map(field => h(DraftField, {
+      key: field.provider, label: field.provider, value: field.text, inputMode: 'decimal',
+      hint: t('providerPricingUnit'), error: field.error && t(field.error),
+      onChange: text => editProviderPrice(field.provider, text),
+    }))));
+}
+function PlanFields({ t, plan, change, catalog, ranking, decisionTimeout, editDecisionTimeout, editProviderPrice }) {
       const routes = catalogRoutes(catalog.groups);
       const decision = plan.decision;
       const decisionValue = decision?.type === 'model' ? routeKey(decision) : decision?.type === 'extension' ? 'extension' : '';
@@ -1055,16 +1066,8 @@ window.__ModuleLoader__.load({
           h('div', { style: settingsGrid }, ['regular', 'primary'].map(field => h(CandidateList, {
             ...candidateListProps, key: field, field,
           })))),
-        ranking.rankingEdits.ratings.size ? h('section', { style: stack },
-          h('h3', { style: settingsHeading }, t('ratings')),
-          h('div', { style: metricGrid }, activeCandidates(plan).map(candidate => {
-            const field = ranking.rankingEdits.ratings.get(candidate.id);
-            const label = routeLabel(candidate, routes, t);
-            return h(DraftField, { key: candidate.id, inputMode: 'decimal', value: field.text,
-              label: candidate.id === plan.ranking.anchor ? `${label} · ${t('anchor')}` : label,
-              hint: !field.error && field.value === undefined ? t('unrated') : undefined,
-              error: field.error && t(field.error), onChange: text => ranking.editCandidate(candidate.id, 'quality', text) });
-          }))) : null,
+
+        h(ProviderPriceFields, { t, ranking, editProviderPrice }),
         h(BenchmarkFields, { t, plan, catalog: routes, catalogSettled: catalog.status !== 'loading', ...ranking }));
     }
     // DSH rc.5 drops the Host transform callback when serializing the Config
@@ -1123,15 +1126,22 @@ window.__ModuleLoader__.load({
         }
         return candidate;
       });
-      if (!rankingEdits.domainBalanced) return { ...plan, candidates };
-      const ranking = { ...plan.ranking };
+      const providerPriceMultipliers = rankingEdits.providerPriceMultipliers
+        ? [...rankingEdits.providerPriceMultipliers.values()].filter(field => field.value !== undefined)
+          .map(field => ({ provider: field.provider, multiplier: field.value }))
+        : plan.providerPriceMultipliers;
+      let published = { ...plan, candidates };
+      if (providerPriceMultipliers?.length) published.providerPriceMultipliers = providerPriceMultipliers;
+      else delete published.providerPriceMultipliers;
+      if (!rankingEdits.domainBalanced) return published;
+      const ranking = { ...published.ranking };
       delete ranking.weights;
       delete ranking.qualityTolerance;
       for (const [key, { value }] of Object.entries(rankingEdits.benchmarkSettings)) {
         if (value === undefined) delete ranking[key];
         else ranking[key] = value;
       }
-      return { ...plan, candidates, ranking };
+      return { ...published, ranking };
     }
     const maxSnapshotBytes = 32 * 1024 * 1024;
     function snapshotError(code, isStatus = false) {
@@ -1287,6 +1297,11 @@ window.__ModuleLoader__.load({
           return { ...prev, edits: { ...prev.edits, candidates: { ...candidates, [id]: { ...values, [key]: text } } } };
         });
       }
+      function editProviderPrice(provider, text) {
+        updateDraft(prev => ({ ...prev, edits: { ...prev.edits, providerPriceMultipliers: {
+          ...(prev.edits.providerPriceMultipliers ?? {}), [provider]: text,
+        } } }));
+      }
       async function reload() {
         if (inFlight.current) return;
         inFlight.current = true;
@@ -1367,7 +1382,7 @@ window.__ModuleLoader__.load({
         (!legacy && (ready && plan || draft)) ? h('form', { style: { ...stack, gap: 20 }, onSubmit: publish, noValidate: true, 'aria-busy': busy === 'publishing' },
           plan === null ? h('p', { role: 'status', style: alertStyle }, t('clearWarning'))
             : h('fieldset', { disabled: !ready || !writable || Boolean(busy), style: { ...stack, gap: 20, margin: 0, padding: 0, border: 0, minInlineSize: 0 } },
-              h(PlanFields, { t, plan, change, catalog, decisionTimeout, editDecisionTimeout,
+              h(PlanFields, { t, plan, change, catalog, decisionTimeout, editDecisionTimeout, editProviderPrice,
                 ranking: { original: (draft ? draft.base : published)?.ranking, rankingEdits, changeStrategy, editBenchmarkSetting,
                   editCandidate, lookupBenchmark, snapshotImport: snapshotImportProps },
               })),

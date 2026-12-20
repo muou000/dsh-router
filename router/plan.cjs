@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { quality, normalizeRanking, rankingExclusion, rankGroup } = require('./ranking.cjs');
-const { quote, estimateTaskCosts } = require('./pricing.cjs');
+const { quote, estimateTaskCosts, normalizePriceMultiplier, withPriceMultiplier } = require('./pricing.cjs');
 const { STRATEGY: DOMAIN_BALANCED, benchmarkFacts, normalizeTaskProfile, rankByBenchmarks } = require('./benchmark-ranking.cjs');
 const { withBenchmarkData } = require('./benchmark-catalog.cjs');
 
@@ -33,6 +33,19 @@ function names(value, label) {
 function count(value, label, min = 0) {
   if (!Number.isSafeInteger(value) || value < min) throw new TypeError(`${label} must be a safe integer >= ${min}`);
   return value;
+}
+
+function providerPriceMultipliersOf(value) {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 64) throw new TypeError('providerPriceMultipliers must be an array of at most 64 entries');
+  const seen = new Set();
+  return value.map((entry, index) => {
+    record(entry, `providerPriceMultipliers[${index}]`);
+    const provider = name(entry.provider, `providerPriceMultipliers[${index}].provider`);
+    if (seen.has(provider)) throw new TypeError(`duplicate provider price multiplier: ${provider}`);
+    seen.add(provider);
+    return { provider, multiplier: normalizePriceMultiplier(entry.multiplier, `providerPriceMultipliers[${index}].multiplier`) };
+  }).sort((a, b) => a.provider < b.provider ? -1 : a.provider > b.provider ? 1 : 0);
 }
 
 function frozen(value) {
@@ -108,6 +121,7 @@ function compilePlan(config) {
   if (!['fixed_model', 'smart_saving', 'custom_branches', 'free_first'].includes(config.mode)) throw new TypeError('unsupported plan mode');
   if (!Array.isArray(config.candidates) || !config.candidates.length || config.candidates.length > MAX_PLAN_CANDIDATES) throw new TypeError('plan requires 1 to 64 candidates');
   const candidates = Array.from(config.candidates, candidateOf);
+  const providerPriceMultipliers = providerPriceMultipliersOf(config.providerPriceMultipliers);
   const ids = new Set();
   const routes = new Set();
   for (const candidate of candidates) {
@@ -123,6 +137,7 @@ function compilePlan(config) {
     .map(s => s.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ')))].sort();
   // Preserve the legacy field order: old digests identify persisted decisions.
   const snapshot = { mode: config.mode, candidates, regular, primary, complexPhrases };
+  if (providerPriceMultipliers?.length) snapshot.providerPriceMultipliers = providerPriceMultipliers;
   if (config.budgetMicros !== undefined) snapshot.budgetMicros = count(config.budgetMicros, 'budgetMicros');
   if (config.mode === 'custom_branches') Object.assign(snapshot, compileBranches(config, ids));
   if (config.mode === 'free_first') {
@@ -230,12 +245,13 @@ function freezeCandidates(snapshot, group, requirements = {}, catalogFacts, cont
     for (const id of ids) {
       const base = { candidate: byId.get(id), facts: catalogFacts.get(id) };
       for (const { candidate, facts } of [base, ...(benchmarkRanking ? base.facts?.variants ?? [] : [])]) {
-        const cost = facts ? quote(candidate, facts, requirements) : null;
+        const pricedCandidate = facts ? withPriceMultiplier(candidate, facts, snapshot.providerPriceMultipliers) : candidate;
+        const cost = facts ? quote(pricedCandidate, facts, requirements) : null;
         const reason = seen.has(candidate.id) ? 'duplicate_candidate' : exclusion(candidate, facts, requirements, budget, cost)
           ?? (benchmarkRanking ? null : rankingExclusion(strategy, candidate.quality, anchor, snapshot.ranking?.maxQualityGap));
         seen.add(candidate.id);
         if (reason) exclusions.push({ id: candidate.id, reason });
-        else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(candidate, facts.benchmarkMatch) : candidate, cost, facts, groupId, originId: id });
+        else rows.push({ candidate: benchmarkRanking ? withBenchmarkData(pricedCandidate, facts.benchmarkMatch) : pricedCandidate, cost, facts, groupId, originId: id });
       }
     }
     return rows;

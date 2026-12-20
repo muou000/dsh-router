@@ -11,6 +11,7 @@ const benchmark = z.object({
 });
 const benchmarkScale = z.object({ id: z.string().required(), minScore: z.number().required(), maxScore: z.number().required() });
 const benchmarkThreshold = z.object({ id: z.string().required(), routine: z.number().required(), standard: z.number().required(), hard: z.number().required() });
+const providerPriceMultiplier = z.object({ provider: z.string().required(), multiplier: z.number().min(0).max(1000).step(0.000001).required() });
 const candidate = z.object({
   id: z.string().required(), provider: z.string().required(), model: z.string().required(),
   reasoningEffort: z.string(), aaModelId: z.string(), inputModalities: z.union([z.array(z.string())]),
@@ -43,6 +44,7 @@ const plan = z.object({
   branches: z.union([z.array(branch)]), defaultBranch: z.string(),
   decision: z.union([decision]), ranking: z.union([ranking]),
   complexPhrases: z.array(z.string()), budgetMicros: integer(),
+  providerPriceMultipliers: z.union([z.array(providerPriceMultiplier)]),
 });
 const checked = z.transform(z.union([z.const(null), plan]), value => { compilePlan(value); return value; });
 exports.Config = z.object({

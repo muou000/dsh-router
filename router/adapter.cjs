@@ -308,6 +308,9 @@ async function prepareLedger(ctx, plan, decision, prior, opts, signal, benchmark
     }
 
     Object.assign(base, await prepare(candidate));
+    if (provider === 'antigravity' && Number.isFinite(antigravity?.priceMultiplier)) {
+      base.priceMultiplier = antigravity.priceMultiplier;
+    }
     if (!benchmarkRanking || selection.skipTaskProfile || decision.taskProfileUnavailable ||
         reasoningEffort !== undefined || aaModelId !== undefined || candidate.benchmarks?.length || !benchmarks ||
         base.benchmarkMatch?.status === 'unavailable') return;

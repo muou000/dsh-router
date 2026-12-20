@@ -1,6 +1,6 @@
 {
   "name": "@muou000/dsh-router",
-  "version": "0.3.20",
+  "version": "0.3.21",
   "description": "Session-local automatic model selection for DeepSeek Harness",
   "repository": {
     "type": "git",

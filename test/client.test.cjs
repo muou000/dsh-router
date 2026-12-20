@@ -92,6 +92,16 @@ test('first status load invalidates lookups that started before it', async () =>
   assert.equal((await read()).score, 2);
 });
 
+test('provider multipliers publish as provider policies without manual price controls', () => {
+  const plan = publish(add(client.emptyPlan(), 'A'));
+  const edits = { ...client.emptyRankingEdits, providerPriceMultipliers: { fixture: '1.5' } };
+  const saved = publish(plan, edits);
+  assert.deepEqual(saved.providerPriceMultipliers, [{ provider: 'fixture', multiplier: 1.5 }]);
+  assert.doesNotMatch(source, /input\('benchmarks'/);
+  assert.equal(source.includes("input('inputPriceMicrosPerMillion'"), false);
+  assert.equal(source.includes("input('outputPriceMicrosPerMillion'"), false);
+});
+
 test('a primary preview includes efforts pinned only in the regular group', () => {
   const auto = { ...route('A'), id: 'auto' };
   const pinned = { ...route('A'), id: 'pinned', reasoningEffort: 'high' };

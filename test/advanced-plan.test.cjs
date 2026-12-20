@@ -377,6 +377,18 @@ test('benchmark routing uses default or overridden token prices to break a time 
   assert.deepEqual(ledger.positions.map(p => p.estimatedTaskCostMicros), ['10', '30']);
 });
 
+test('provider price multipliers scale request and per-task cost estimates', () => {
+  const id = 'frontiercode-aa-2.0';
+  const timing = { id, score: 90, taskSeconds: 10, timingMetric: 'aa-benchmark-estimated', inputTokensPerTask: 100, outputTokensPerTask: 100 };
+  const plan = compilePlan(fixed([model('a', { defaultInputPriceMicrosPerMillion: 200_000, defaultOutputPriceMicrosPerMillion: 100_000, benchmarks: [timing] }),
+    model('b', { defaultInputPriceMicrosPerMillion: 200_000, defaultOutputPriceMicrosPerMillion: 100_000, benchmarks: [timing] })], {
+    ranking: { strategy: 'domain_balanced' }, providerPriceMultipliers: [{ provider: 'host', multiplier: 1.5 }],
+  }));
+  const ledger = run(plan, { context: { domain: 'coding' } });
+  assert.deepEqual(ledger.positions.map(p => p.estimatedTaskCostMicros), ['45', '45']);
+  assert.deepEqual(plan.providerPriceMultipliers, [{ provider: 'host', multiplier: 1.5 }]);
+});
+
 test('benchmark routing skips timing when admitted candidates have different timing methods', () => {
   const id = 'frontiercode-aa-2.0';
   const plan = compilePlan(fixed([
@@ -421,4 +433,5 @@ test('publication rejects invalid advanced fields and references', () => {
   }
   for(const q of [-1,101,NaN,'80']) assert.throws(()=>compilePlan(fixed([model('x',{quality:q})])),TypeError);
   assert.throws(()=>compilePlan(fixed([model('x',{free:1})])),TypeError);
+  assert.throws(() => compilePlan(fixed([model('x')], { providerPriceMultipliers: [{ provider: 'host', multiplier: 1.0000001 }] })), /at most 6 decimal places/);
 });
