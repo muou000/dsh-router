@@ -26,6 +26,13 @@ test('History exposes pending state and stable composite item keys', () => {
   assert.match(history, /'aria-busy': pending \? 'true' : 'false'/);
 });
 
+test('History receipt headings describe their localized outcome badge', () => {
+  const history = source.slice(source.indexOf('function HistoryReceipt'), source.indexOf('function History({'));
+  assert.match(history, /const statusId = historyDomId\('dsh-router-history-status', row\.requestId\)/);
+  assert.match(history, /'aria-describedby': statusId/);
+  assert.match(history, /id: statusId/);
+});
+
 test('DSH 0.3 registers the router settings section and loads the models catalog', async () => {
   let entry;
   runInNewContext(source, { window: { __ModuleLoader__: { load(value) { entry = value; } } } });

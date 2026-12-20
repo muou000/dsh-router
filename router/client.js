@@ -145,6 +145,7 @@ window.__ModuleLoader__.load({
       const key = `${prefix}_${code}`;
       return Object.hasOwn(historyCopy, key) ? t(key) : code;
     }
+    const historyDomId = (prefix, value) => `${prefix}-${encodeURIComponent(String(value))}`;
     function historyEvidence(t, prefix, code) {
       if (code == null) return null;
       const label = historyCode(t, prefix, code);
@@ -279,14 +280,15 @@ window.__ModuleLoader__.load({
       const differentGroup = Boolean(row.actualGroup && row.actualGroup !== row.group);
       const pooled = row.ranking?.positions?.some(position => position.reasonCodes?.includes('task_profile_compares_both_groups'));
       const tone = historyBadgeTone(row.status);
+      const statusId = historyDomId('dsh-router-history-status', row.requestId);
       const summary = [[t('plannedGroup'), historyCode(t, 'group', row.group)],
         [t('actualGroup'), differentGroup ? historyCode(t, 'group', row.actualGroup) : null],
         [t('turn'), row.turn], [t('step'), row.step]];
       return h('li', { style: { ...historyCard, borderInlineStart: `3px solid ${tone.color}` } },
         h('div', { style: historyRow },
           h('div', { style: { minWidth: 0, flex: '1 1 16rem' } },
-            h('h3', { style: { margin: 0, fontSize: '1rem', lineHeight: 1.4 } }, route?.model ?? t(row.actualCandidate ? 'legacyModel' : 'noModel'))),
-          h('span', { style: { ...historyBadge, ...tone } }, historyCode(t, 'outcome', row.status))),
+            h('h3', { style: { margin: 0, fontSize: '1rem', lineHeight: 1.4 }, 'aria-describedby': statusId }, route?.model ?? t(row.actualCandidate ? 'legacyModel' : 'noModel'))),
+          h('span', { id: statusId, style: { ...historyBadge, ...tone } }, historyCode(t, 'outcome', row.status))),
         h(HistoryMeta, { facts: [[t('provider'), route?.provider], [t('effort'), route?.reasoningEffort], ...summary] }),
         differentGroup && !pooled || row.attempts?.length > 1 ? h('span', { style: historyFallback }, t('fallback')) : null,
         h(HistoryDetails, { row, t }));
