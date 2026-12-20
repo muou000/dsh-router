@@ -6,6 +6,7 @@ const { once } = require('node:events');
 const { decide } = require('../router/decision.cjs');
 const { projectDecision } = require('../router/decision-context.cjs');
 const { createBenchmarkCatalog } = require('../router/benchmark-catalog.cjs');
+const { benchmarkGuidance } = require('../router/benchmark-guidance.cjs');
 const { normalizeDecision, parseStrict, MAX_BYTES } = require('../router/extension.cjs');
 
 const model = { type: 'model', provider: 'test', model: 'judge' };
@@ -107,6 +108,24 @@ test('decision model sees versioned score meanings and snapshot references and c
     const rejected = await decide(profiled, req(), { ...invalid, benchmarkCatalog });
     assert.equal(rejected.decisionFallback, 'decision_invalid_output');
   }
+});
+
+test('benchmark guidance caches immutable plan/catalog pairs and invalidates by identity', () => {
+  const profiled = plan({ ranking: { strategy: 'domain_balanced' } });
+  const catalogA = createBenchmarkCatalog({ schemaVersion: 1, capturedAt: '2026-12-09',
+    models: [{ id: 'cache-a', modelIds: [], benchmarks: [{ id: 'gdp-pdf', score: 12 }] }] });
+  const first = benchmarkGuidance(profiled, catalogA);
+  const second = benchmarkGuidance(profiled, catalogA);
+  assert.strictEqual(first, second);
+  assert.ok(Object.isFrozen(first) && Object.isFrozen(first.domains) && Object.isFrozen(first.benchmarks));
+  assert.throws(() => first.domains.general.push('mutated'), TypeError);
+
+  const catalogB = createBenchmarkCatalog({ schemaVersion: 1, capturedAt: '2026-12-10',
+    models: [{ id: 'cache-b', modelIds: [], benchmarks: [{ id: 'gdp-pdf', score: 33 }] }] });
+  const third = benchmarkGuidance(profiled, catalogB);
+  assert.notStrictEqual(third, first);
+  assert.equal(third.snapshot_date, '2026-12-10');
+  assert.notDeepEqual(third.benchmarks['gdp-pdf'].reference, first.benchmarks['gdp-pdf'].reference);
 });
 
 test('semantic thresholds and history protection follow scope, completeness and applicability',async()=>{

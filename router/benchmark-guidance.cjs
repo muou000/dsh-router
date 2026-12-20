@@ -50,7 +50,27 @@ const taskProgression = {
   general: 'Acknowledge or greet → explain a bounded topic → synthesize a multi-step task without a dominant specialist domain.',
 };
 
+// Published plans and benchmark catalogs are immutable identities. Cache the
+// expensive guidance projection per pair; snapshot imports replace the catalog
+// object atomically, so a new snapshot naturally misses this cache.
+const guidanceCache = new WeakMap();
+const emptyCatalogKey = Object.freeze({});
+
+function freezeGuidance(value) {
+  if (!value || typeof value !== 'object' || Object.isFrozen(value)) return value;
+  for (const child of Object.values(value)) freezeGuidance(child);
+  return Object.freeze(value);
+}
+
 function benchmarkGuidance(plan, catalog) {
+  const planKey = plan && typeof plan === 'object' ? plan : null;
+  const catalogKey = catalog && typeof catalog === 'object' ? catalog : emptyCatalogKey;
+  if (planKey) {
+    let byCatalog = guidanceCache.get(planKey);
+    if (!byCatalog) { byCatalog = new WeakMap(); guidanceCache.set(planKey, byCatalog); }
+    const cached = byCatalog.get(catalogKey);
+    if (cached) return cached;
+  }
   const { ranking } = plan;
   const general = new Set(domainBenchmarks('general'));
   for (const entries of [ranking.benchmarkThresholds, ranking.qualityFloors, ranking.benchmarkScales]) {
@@ -78,7 +98,9 @@ function benchmarkGuidance(plan, catalog) {
       ...(scale && { configured_scale: [scale.minScore, scale.maxScore] }),
     }];
   }));
-  return { ...(catalog?.date && { snapshot_date: catalog.date }), domains, task_examples: taskProgression, benchmarks };
+  const result = freezeGuidance({ ...(catalog?.date && { snapshot_date: catalog.date }), domains, task_examples: taskProgression, benchmarks });
+  if (planKey) guidanceCache.get(planKey).set(catalogKey, result);
+  return result;
 }
 
 module.exports = { benchmarkGuidance };
