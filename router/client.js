@@ -324,11 +324,11 @@ window.__ModuleLoader__.load({
         return () => { current = false; };
       }, [available, allowed, retry, run, running]);
       let content;
-      if (!available || !allowed) content = h('p', { style: { ...historySoft, margin: 0 } }, t('historyRestricted'));
+      if (!available || !allowed) content = h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('historyRestricted'));
       else if (!view) content = h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('loading'));
       else if (view.status === 'error') content = h(React.Fragment, null,
         h('p', { role: 'alert' }, t('unavailable')),
-        h('button', { type: 'button', style: buttonStyle,
+        h('button', { type: 'button', 'aria-label': t('retry'), style: buttonStyle,
           onClick: () => { setView(null); setRetry(value => value + 1); } }, t('retry')));
       else if (view.records.length) content = h(React.Fragment, null,
         h('header', { style: historyHeader },
@@ -336,7 +336,7 @@ window.__ModuleLoader__.load({
           h('span', { style: historySoft }, `${view.records.length} ${t('recordCount')}`)),
         h('ul', { role: 'list', style: historyListStyle },
           view.records.map(row => h(HistoryReceipt, { key: row.requestId, row, t }))));
-      else content = h('p', { style: { ...historySoft, margin: 0 } }, t('empty'));
+      else content = h('p', { role: 'status', style: { ...historySoft, margin: 0 } }, t('empty'));
       return h('section', { 'aria-label': t('history'), 'aria-busy': pending ? 'true' : 'false',
         'data-dsh-router-history': 'true',
         style: { width: '100%', maxWidth: '52rem', boxSizing: 'border-box', marginInline: 'auto', padding: '16px' } },

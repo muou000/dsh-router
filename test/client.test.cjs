@@ -33,6 +33,14 @@ test('History receipt headings describe their localized outcome badge', () => {
   assert.match(history, /id: statusId/);
 });
 
+test('History restricted, empty and retry states expose accessible status names', () => {
+  const history = source.slice(source.indexOf('function History({'), source.indexOf('function SetupHint'));
+  assert.match(history, /historyRestricted.*role: 'status'/s);
+  assert.match(history, /type: 'button', 'aria-label': t\('retry'\)/);
+  assert.match(history, /t\('empty'\)/);
+  assert.match(history, /else content = h\('p', \{ role: 'status'/);
+});
+
 test('DSH 0.3 registers the router settings section and loads the models catalog', async () => {
   let entry;
   runInNewContext(source, { window: { __ModuleLoader__: { load(value) { entry = value; } } } });
