@@ -64,6 +64,7 @@ test('domain-balanced decisions require a finite capability score for every doma
   const result = await decide(profiled, req(), valid);
   assert.equal(result.taskProfile.domains[0].requiredCapability, 0);
   assert.match(valid.calls[0].system, /benchmarkMinimums/);
+  assert.match(valid.calls[0].system, /exact default_category value supplied in route/);
   for (const requiredCapability of [undefined, null, '30', -1, 101]) {
     const judge = fixture(judged(1, null, null, { domains: [{ ...domain, requiredCapability }] }));
     const rejected = await decide(profiled, req(), judge);
@@ -139,6 +140,16 @@ test('current identity-bound input is kept in full, history truncation and targe
   r.messages[2]=assistant('a1','x'.repeat(MAX_BYTES*2));const clipped=projectDecision(plan(),r);
   assert.equal(clipped.history_partial,true);assert.equal(clipped.preceding_stage,null);
   assert.throws(()=>projectDecision(plan(),req({messages:[user('u2','x'.repeat(MAX_BYTES))]})),/oversize/);
+});
+
+test('history projection caps the visible conversation at sixteen turns', () => {
+  const messages = [];
+  for (let index = 0; index < 18; index++) {
+    messages.push(user(`u${index}`, `Request ${index}`), assistant(`a${index}`, `Response ${index}`));
+  }
+  const body = projectDecision(plan(), { messages, currentUserId: 'u17' });
+  assert.equal(body.visible_conversation.length, 16);
+  assert.equal(body.history_partial, true);
 });
 
 test('fixed, free, known auxiliary and same-turn continuation skip decision calls',async()=>{

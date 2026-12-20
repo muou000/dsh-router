@@ -16,9 +16,9 @@ function* text(value) {
   yield { type: 'block-end', index: 0, block: { type: 'text', text: value } };
 }
 function* requestTool() {
-  const block = { type: 'tool-call', id: 'acceptance-tool', name: 'working_directory', arguments: '{}' };
+  const block = { type: 'tool-call', id: 'acceptance-tool', name: 'pwsh', arguments: JSON.stringify({ description: 'List current working directory', command: 'Get-Location' }) };
   yield { type: 'block-start', index: 0, blockType: 'tool-call' };
-  yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: '{}' };
+  yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments };
   yield { type: 'block-end', index: 0, block };
   yield { type: 'finish', reason: { kind: 'tool-calls' } };
 }
@@ -179,7 +179,7 @@ exports.apply = async function (ctx) {
     const lookup = a => ctx.commands.execute(a, '/router-history en', [], AbortSignal.timeout(5000));
     const result = await lookup(agent), empty = await lookup(other.agent);
     if(result?.result.kind!=='success' || empty?.result.kind!=='success') throw Error('production history command failed');
-    const statusByLabel = { Succeeded: 'success', Cancelled: 'cancelled', Interrupted: 'interrupted' };
+    const statusByLabel = { Succeeded: 'success', Cancelled: 'cancelled', Failed: 'failed', Interrupted: 'interrupted', 'Response interrupted': 'interrupted' };
     write({ event: 'cold', selected: agent.model.current(), lastChoice: events.filter(e => e.type === 'model/selection').at(-1)?.data,
       tools: events.filter(e => e.type === 'tool/result').length, deploymentDefault: ctx.agentDefaultModel.currentSelection(),
       newSessionSelection:other.agent.model.current(), isolatedNewHistory:empty.result.text,

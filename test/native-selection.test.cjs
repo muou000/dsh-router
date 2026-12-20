@@ -78,10 +78,11 @@ function makeAgent(id, { selection, origin, parentSession } = {}) {
   return agent;
 }
 
-async function setup() {
+async function setup({ delayedRecord = false } = {}) {
   const global = listeners();
   makeAgent.global = global;
   selections = [];
+  const records = [];
   const ctx = {
     logger: () => ({ warn() {} }),
     on: (...args) => global.add(...args),
@@ -89,9 +90,12 @@ async function setup() {
     agents: { list: () => [] },
   };
   const dispose = await registerNativeSelection(ctx, {
-    getPlan: () => ({ digest: 'plan' }), record: async () => {}, readHistory: () => [],
+    getPlan: () => ({ digest: 'plan' }), record: async (_sessionId, summary) => {
+      if (delayedRecord) await new Promise(resolve => setImmediate(resolve));
+      records.push(summary);
+    }, readHistory: () => [],
   });
-  return { global, dispose, create: (id, options) => makeAgent(id, options) };
+  return { global, dispose, records, create: (id, options) => makeAgent(id, options) };
 }
 
 async function createAgent(global, agent) {
@@ -118,6 +122,99 @@ test('automatic route returns to Auto at the awaited turn stop boundary', async 
   await agent.emit('agent/turn-stopping', { turn: 1, signal: new AbortController().signal });
 
   assert.deepEqual(agent.model.current(), { provider: 'dsh-router', model: 'auto' });
+  dispose();
+});
+
+test('session assistant messages complete native route receipts when stream outcomes are absent', async () => {
+  const { global, dispose, create, records } = await setup();
+  const agent = create('session-event');
+  await createAgent(global, agent);
+  await insert(agent, { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] });
+  await global.emit('session/event', agent.session, { type: 'turn/start', data: { turn: 1 }, seq: 1 });
+  await global.emit('session/event', agent.session, { type: 'step/start', data: { turn: 1, step: 1 }, seq: 2 });
+  await global.emit('session/event', agent.session, { type: 'user/message', data: { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] }, seq: 3 });
+  await global.emit('session/event', agent.session, { type: 'assistant/message', data: { turn: 1, step: 1, message: {
+    id: 'assistant-1', role: 'assistant', source: { kind: 'model', provider: 'fixture', model: 'session-event-routed' }, content: [{ type: 'text', text: 'ok' }],
+  } }, seq: 4 });
+  await global.emit('session/event', agent.session, { type: 'step/end', data: { turn: 1, step: 1 }, seq: 5 });
+  await global.emit('session/event', agent.session, { type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } }, seq: 6 });
+  assert.equal(records.at(-1).status, 'success');
+  assert.equal(records.at(-1).actualRoute.model, 'session-event-routed');
+  dispose();
+});
+
+test('tool continuation closes each native receipt and allocates the next step', async () => {
+  const { global, dispose, create, records } = await setup();
+  const agent = create('tool-continuation');
+  await createAgent(global, agent);
+  await insert(agent, { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] });
+  const emit = (type, data, seq) => global.emit('session/event', agent.session, { type, data, seq });
+  await emit('turn/start', { turn: 1 }, 1);
+  await emit('step/start', { turn: 1, step: 1 }, 2);
+  await emit('user/message', { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] }, 3);
+  await emit('assistant/message', { turn: 1, step: 1, message: {
+    id: 'assistant-tool', role: 'assistant', source: { kind: 'model', provider: 'fixture', model: 'tool-continuation-routed' },
+    content: [{ type: 'tool-call', id: 'tool-1', name: 'fixture', arguments: '{}' }],
+  } }, 4);
+  await emit('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'tool-1', content: [{ type: 'text', text: 'ok' }] } }, 5);
+  await emit('step/end', { turn: 1, step: 1 }, 6);
+  await emit('step/start', { turn: 1, step: 2 }, 7);
+  await emit('assistant/message', { turn: 1, step: 2, message: {
+    id: 'assistant-final', role: 'assistant', source: { kind: 'model', provider: 'fixture', model: 'tool-continuation-routed' },
+    content: [{ type: 'text', text: 'done' }],
+  } }, 8);
+  await emit('step/end', { turn: 1, step: 2 }, 9);
+  await emit('turn/end', { turn: 1, reason: { kind: 'completed' } }, 10);
+
+  const terminal = records.filter(row => row.turn === 1 && ['success', 'cancelled', 'failed', 'interrupted'].includes(row.status));
+  assert.deepEqual(terminal.map(row => [row.step, row.status]).sort((a, b) => a[0] - b[0]),
+    [[1, 'success'], [2, 'success']]);
+  assert.equal(new Set(terminal.map(row => row.requestId)).size, 2);
+  dispose();
+});
+
+test('aborted session turns cancel provisional native receipts', async () => {
+  const { global, dispose, create, records } = await setup({ delayedRecord: true });
+  const agent = create('aborted-session-event');
+  await createAgent(global, agent);
+  await insert(agent, { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] });
+  const emit = (type, data, seq) => global.emit('session/event', agent.session, { type, data, seq });
+  await emit('turn/start', { turn: 1 }, 1);
+  await emit('step/start', { turn: 1, step: 1 }, 2);
+  await emit('user/message', { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] }, 3);
+  await emit('assistant/message', { turn: 1, step: 1, message: {
+    id: 'assistant-aborted', role: 'assistant', source: { kind: 'model', provider: 'fixture', model: 'aborted-session-event-routed' },
+    content: [{ type: 'text', text: 'partial' }],
+  } }, 4);
+  await emit('step/end', { turn: 1, step: 1 }, 5);
+  await emit('turn/end', { turn: 1, reason: { kind: 'aborted' } }, 6);
+
+  const terminal = records.filter(row => row.turn === 1 && row.status !== 'selected');
+  assert.deepEqual(terminal.map(row => row.status), ['cancelled']);
+  assert.equal(terminal[0].attempts.at(-1).code, 'ABORTED');
+  dispose();
+});
+
+test('duplicate session assistant events are idempotent by event sequence', async () => {
+  const { global, dispose, create, records } = await setup();
+  const agent = create('duplicate-session-event');
+  await createAgent(global, agent);
+  await insert(agent, { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] });
+  const emit = (type, data, seq) => global.emit('session/event', agent.session, { type, data, seq });
+  await emit('turn/start', { turn: 1 }, 1);
+  await emit('step/start', { turn: 1, step: 1 }, 2);
+  await emit('user/message', { id: 'user-1', role: 'user', source: { kind: 'user' }, content: [] }, 3);
+  const assistant = { turn: 1, step: 1, message: {
+    id: 'assistant-duplicate', role: 'assistant', source: { kind: 'model', provider: 'fixture', model: 'duplicate-session-event-routed' },
+    content: [{ type: 'text', text: 'ok' }],
+  } };
+  await emit('assistant/message', assistant, 4);
+  await emit('assistant/message', assistant, 4);
+  await emit('step/end', { turn: 1, step: 1 }, 5);
+  await emit('turn/end', { turn: 1, reason: { kind: 'completed' } }, 6);
+
+  const terminal = records.filter(row => row.turn === 1 && row.status !== 'selected');
+  assert.deepEqual(terminal.map(row => row.status), ['success']);
   dispose();
 });
 

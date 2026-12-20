@@ -26,6 +26,12 @@ function routeMessages(agent, messages) {
 
 function stepKey(turn, step) { return String(turn) + ':' + String(step); }
 function messageKey(messages) { return messages.map(message => message.id).join('|'); }
+function sessionEventKey(event) {
+  if (!Number.isSafeInteger(event?.seq)) return null;
+  const data = event.data ?? {};
+  return [event.type, event.seq, data.turn ?? '', data.step ?? '', data.id ?? '', data.message?.id ?? '',
+    data.message?.toolCallId ?? data.message?.source?.callId ?? ''].join(':');
+}
 
 function rememberOffset(work, event) {
   if (work.offsets.length < 96 && Number.isSafeInteger(event.seq)) work.offsets.push(event.seq);
@@ -150,7 +156,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       const restored = await restoreAuto(agent, state);
       if (!restored) return result;
       if (['selected', 'auto_pending'].includes(previous?.status) && previous.requestId !== result.summary?.requestId) {
-        void recordSafely(agent.session.id, {
+        await recordSafely(agent.session.id, {
           ...previous, status: 'cancelled', reasonCodes: [...previous.reasonCodes, 'route_unavailable_before_request'],
         });
       }
@@ -164,14 +170,14 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     selectProgrammatically(agent, state, result.selection);
     summary.selectionSeq = agent.session.seq > selectionSeqBefore ? selectionSeqBefore : previous?.selectionSeq ?? null;
     if (['selected', 'auto_pending'].includes(previous?.status) && previous.requestId !== summary.requestId) {
-      void recordSafely(agent.session.id, {
+      await recordSafely(agent.session.id, {
         ...previous, status: 'cancelled', reasonCodes: [...previous.reasonCodes, 'auto_intent_consumed'],
       });
     }
     state.activeRoute = result.selection;
     state.selection = { route: result.selection, summary, inputKey: messageKey(routeMessages(agent, inputMessages ?? [])) };
     state.pendingRequestId = summary.requestId;
-    void recordSafely(agent.session.id, summary);
+    await recordSafely(agent.session.id, summary);
     return { ...result, summary };
   }
 
@@ -222,8 +228,11 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     const key = stepKey(turn, step);
     const existing = state.requests.get(key);
     if (existing) return existing;
-    if (!state.autoEnabled || !state.selection?.summary || state.selection.summary.actualCandidate == null) return null;
-    const summary = structuredClone(state.selection.summary);
+    const selected = state.selection?.summary;
+    if (!state.autoEnabled || !selected || selected.actualCandidate == null ||
+        (!['selected', 'auto_pending'].includes(selected.status) &&
+          (selected.turn === turn && selected.step === step))) return null;
+    const summary = structuredClone(selected);
     summary.requestId = state.pendingRequestId ?? randomUUID();
     summary.turn = turn;
     summary.step = step;
@@ -236,11 +245,12 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
   }
 
   function finishRequest(state, key, summary, status, attempt) {
+    if (state.requests.get(key) !== summary) return Promise.resolve(false);
     if (attempt) summary.attempts.push(attempt);
     summary.status = status;
     if (state.selection?.summary?.requestId === summary.requestId) state.selection.summary = summary;
-    void recordSafely(state.agent.session.id, summary);
     state.requests.delete(key);
+    return recordSafely(state.agent.session.id, summary).then(() => true);
   }
 
   async function restorePrior(agent, state, lastRoute) {
@@ -335,19 +345,19 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     try { action = await next(); }
     catch (error) {
       const cancelled = payload.signal?.aborted || code === 'ABORTED';
-      finishRequest(state, key, summary, cancelled ? 'cancelled' : summary.responseStarted ? 'interrupted' : 'failed',
+      await finishRequest(state, key, summary, cancelled ? 'cancelled' : summary.responseStarted ? 'interrupted' : 'failed',
         cancelled ? { ...attempt, outcome: 'cancelled', code: 'ABORTED' } : attempt);
       throw error;
     }
     if (payload.signal?.aborted || code === 'ABORTED') {
-      finishRequest(state, key, summary, 'cancelled', { ...attempt, outcome: 'cancelled', code: 'ABORTED' });
+      await finishRequest(state, key, summary, 'cancelled', { ...attempt, outcome: 'cancelled', code: 'ABORTED' });
       return action;
     }
     if (action?.kind === 'retry') {
       summary.attempts.push(attempt);
       return action;
     }
-    finishRequest(state, key, summary, summary.responseStarted ? 'interrupted' : 'failed', attempt);
+    await finishRequest(state, key, summary, summary.responseStarted ? 'interrupted' : 'failed', attempt);
     return action;
   }
 
@@ -364,7 +374,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     const state = { agent, autoEnabled: isAuto(current) || Boolean(historyMatches), programmaticSelection: 0,
       selection: historyMatches ? { route: current, summary: last } : null, pendingRequestId: null,
       activeRoute: current, requests: new Map(), preflight: null, prior: null, turnWork: null,
-      runtimeContextRetained: undefined, rebuildPromise: null };
+      runtimeContextRetained: undefined, rebuildPromise: null, seenSessionEvents: new Set() };
     states.set(agent.session.id, state);
     state.rebuildPromise = state.autoEnabled
       ? restorePrior(agent, state, last).catch(error => {
@@ -422,7 +432,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
           return decision;
         }
       }));
-      stops.push(agent.ctx.on('agent/assistant-stream', ({ frame }) => {
+      stops.push(agent.ctx.on('agent/assistant-stream', async ({ frame }) => {
         if (frame.type === 'start') { ensureRequest(state, frame.turn, frame.step); return; }
         const key = stepKey(frame.turn, frame.step);
         const summary = state.requests.get(key);
@@ -433,9 +443,9 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
         }
         if (frame.outcome?.kind !== 'committed' || frame.outcome.eventType !== 'assistant/message') return;
         if (summary.interrupted) {
-          finishRequest(state, key, summary, 'cancelled', { id: summary.actualCandidate, outcome: 'cancelled', code: 'ABORTED' });
+          await finishRequest(state, key, summary, 'cancelled', { id: summary.actualCandidate, outcome: 'cancelled', code: 'ABORTED' });
         } else {
-          finishRequest(state, key, summary, 'success', { id: summary.actualCandidate, outcome: 'success' });
+          await finishRequest(state, key, summary, 'success', { id: summary.actualCandidate, outcome: 'success' });
         }
       }));
       stops.push(agent.ctx.on('agent/request-error', (payload, next) => handleRequestError(state, payload, next)));
@@ -443,7 +453,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
         try { await restoreAuto(agent, state); }
         catch (error) { logFailure('failed to restore Auto after completed turn', error); }
       }));
-      stops.push(agent.ctx.on('agent/error', ({ error, turn, step }) => {
+      stops.push(agent.ctx.on('agent/error', async ({ error, turn, step }) => {
         const key = stepKey(turn, step);
         let summary = state.requests.get(key);
         if (!summary && state.autoEnabled && state.pendingRequestId && state.selection?.summary) {
@@ -453,10 +463,11 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
           summary.step = step;
           summary.responseStarted = false;
           summary.attempts = [];
+          state.requests.set(key, summary);
         }
         if (!summary) return;
         const status = summary.responseStarted ? 'interrupted' : 'failed';
-        finishRequest(state, key, summary, status, { id: summary.actualCandidate, outcome: status, code: errorCode(error) });
+        await finishRequest(state, key, summary, status, { id: summary.actualCandidate, outcome: status, code: errorCode(error) });
         state.selection = null;
         state.pendingRequestId = null;
       }));
@@ -497,9 +508,15 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     if (dispose) { dispose(); disposers.delete(agent.session.id); }
     states.delete(agent.session.id);
   });
-  const observeSession = ctx.on('session/event', (session, event) => {
+  const observeSession = ctx.on('session/event', async (session, event) => {
     const state = states.get(session.id);
     if (!state) return;
+    const eventKey = sessionEventKey(event);
+    if (eventKey !== null) {
+      if (state.seenSessionEvents.has(eventKey)) return;
+      state.seenSessionEvents.add(eventKey);
+      if (state.seenSessionEvents.size > 256) state.seenSessionEvents.delete(state.seenSessionEvents.values().next().value);
+    }
     if (event.type === 'user/message' && event.data?.source?.kind === 'runtime-context') {
       state.runtimeContextRetained = {
         seq: event.seq,
@@ -514,7 +531,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       if (!isAuto(event.data)) {
         state.autoEnabled = false;
         if (state.selection?.summary && (state.pendingRequestId || ['selected', 'auto_pending'].includes(state.selection.summary.status))) {
-          void recordSafely(session.id, { ...state.selection.summary, status: 'cancelled' });
+          await recordSafely(session.id, { ...state.selection.summary, status: 'cancelled' });
         }
         state.activeRoute = event.data;
         state.selection = null;
@@ -545,7 +562,7 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
         pending.selectionSeq = session.seq > selectionSeqBefore ? selectionSeqBefore : state.selection?.summary?.selectionSeq ?? null;
         state.selection = { route: state.activeRoute, summary: pending, inputKey: userId ? messageKey([{ id: userId }]) : '' };
         state.pendingRequestId = null;
-        void recordSafely(session.id, pending);
+        await recordSafely(session.id, pending);
         return;
       }
       state.activeRoute = AUTO;
@@ -584,7 +601,12 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
     }
     if (event.type === 'assistant/message') {
       const message = event.data.message;
-      const summary = state.requests.get(stepKey(event.data.turn, event.data.step));
+      // DSH rc.4 can deliver the committed assistant message through the
+      // session event stream without emitting the older assistant-stream
+      // outcome frame. Reuse the same request receipt so native routing
+      // history still reaches success (and create it if the start frame was
+      // omitted by the Host).
+      const summary = ensureRequest(state, event.data.turn, event.data.step);
       if (event.data.interrupted && summary) summary.interrupted = true;
       const route = summary?.actualRoute;
       if (!route || event.data.turn !== work.turn || event.data.step !== work.step ||
@@ -603,6 +625,11 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
         if (block.type !== 'tool-call') continue;
         if (!block.id || work.pendingTools.has(block.id) || work.pendingTools.size >= 96) work.complete = false;
         else work.pendingTools.add(block.id);
+      }
+      if (summary && !(message.content ?? []).some(block => block.type === 'tool-call')) {
+        // Wait for turn/end before committing success. A late abort/error must
+        // still be able to replace this provisional assistant message.
+        summary.pendingSuccess = true;
       }
       return;
     }
@@ -628,6 +655,12 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
         work.complete = false;
       }
       work.stepClosed = true;
+      const key = stepKey(work.turn, work.step);
+      const summary = state.requests.get(key);
+      if (summary && !summary.pendingSuccess && work.complete && !work.toolError &&
+          event.data.turn === work.turn && event.data.step === work.step) {
+        await finishRequest(state, key, summary, 'success', { id: summary.actualCandidate, outcome: 'success' });
+      }
       return;
     }
     if (event.type !== 'turn/end') return;
@@ -638,11 +671,22 @@ async function registerNativeSelection(ctx, { getPlan, record, readHistory, benc
       state.prior = null;
     }
     if (event.data.reason?.kind === 'aborted') {
+      const writes = [];
       for (const [key, summary] of state.requests) {
         if (summary.turn === event.data.turn) {
-          finishRequest(state, key, summary, 'cancelled', { id: summary.actualCandidate, outcome: 'cancelled', code: 'ABORTED' });
+          writes.push(finishRequest(state, key, summary, 'cancelled',
+            { id: summary.actualCandidate, outcome: 'cancelled', code: 'ABORTED' }));
         }
       }
+      await Promise.all(writes);
+    } else if (event.data.reason?.kind === 'completed') {
+      const writes = [];
+      for (const [key, summary] of state.requests) {
+        if (summary.turn === event.data.turn && summary.pendingSuccess) {
+          writes.push(finishRequest(state, key, summary, 'success', { id: summary.actualCandidate, outcome: 'success' }));
+        }
+      }
+      await Promise.all(writes);
     }
     state.turnWork = null;
   });

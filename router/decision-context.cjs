@@ -58,6 +58,27 @@ function visibleTurn(messages) {
   return { row, lastAssistant, partial: partial || pending.size > 0 };
 }
 
+// JSON.stringify(body) used to walk the entire accumulated history for every
+// turn. Keep the exact wire-size check, but account for the two growing fields
+// incrementally so a long history is linear instead of quadratic. The
+// placeholder subtraction preserves JSON escaping and object key overhead.
+function projectionSizer(body) {
+  const visibleToken = '__dsh_router_visible__';
+  const precedingToken = '__dsh_router_preceding__';
+  const fixed = [false, true].map(historyPartial => {
+    const sample = { ...body, history_partial: historyPartial, visible_conversation: visibleToken, preceding_stage: precedingToken };
+    return Buffer.byteLength(JSON.stringify(sample)) -
+      Buffer.byteLength(JSON.stringify(visibleToken)) - Buffer.byteLength(JSON.stringify(precedingToken));
+  });
+  const initial = fixed[body.history_partial ? 1 : 0] + 2 + 4;
+  return {
+    initial,
+    fits(historyPartial, visibleBytes, preceding) {
+      return fixed[historyPartial ? 1 : 0] + visibleBytes + Buffer.byteLength(JSON.stringify(preceding)) <= MAX_BYTES;
+    },
+  };
+}
+
 /** messages are bounded, committed native user/assistant/tool messages supplied by the Host. */
 function projectDecision(plan, request, guidance) {
   const input = request.messages;
@@ -69,13 +90,24 @@ function projectDecision(plan, request, guidance) {
   if (latest.length === 0) throw Error('decision_input_unavailable');
   const body = { route: routeDescription(plan), latest_user: latest, visible_conversation: [], history_partial: Boolean(request.historyPartial || input.length > window.length), preceding_stage: null, ...guidance };
   // Retain the current input in full, or fall back locally. History consumes the remaining wire budget.
-  if (Buffer.byteLength(JSON.stringify(body)) > MAX_BYTES) throw Error('decision_input_oversize');
+  const size = projectionSizer(body);
+  if (size.initial > MAX_BYTES) throw Error('decision_input_oversize');
   const prior = request.precedingStage;
   let end = current;
+  const visible = [];
+  let visibleBytes = 2; // JSON for an empty array.
   while (end > 0) {
-    const start = window.slice(0, end).findLastIndex(message => human(message, request.delegatedInput));
-    if (start < 0) { if (window.slice(0, end).some(assistant)) body.history_partial = true; break; }
-    if (body.visible_conversation.length >= MAX_TURNS) { body.history_partial = true; break; }
+    let start = -1;
+    for (let index = end - 1; index >= 0; index--) {
+      if (human(window[index], request.delegatedInput)) { start = index; break; }
+    }
+    if (start < 0) {
+      for (let index = 0; index < end; index++) {
+        if (assistant(window[index])) { body.history_partial = true; break; }
+      }
+      break;
+    }
+    if (visible.length >= MAX_TURNS) { body.history_partial = true; break; }
     let turn;
     try { turn = visibleTurn(window.slice(start, end)); }
     catch { body.history_partial = true; break; }
@@ -85,13 +117,16 @@ function projectDecision(plan, request, guidance) {
     const nextTarget = eligible ? { from: 0, category: prior.category, group: prior.group, complete: true } :
       body.preceding_stage && { ...body.preceding_stage, from: body.preceding_stage.from + 1 };
     if (eligible) turn.row.status = 'completed';
-    const next = { ...body, visible_conversation: [turn.row, ...body.visible_conversation], preceding_stage: nextTarget };
-    if (Buffer.byteLength(JSON.stringify(next)) > MAX_BYTES) { body.history_partial = true; break; }
-    body.visible_conversation = next.visible_conversation;
+    const rowBytes = Buffer.byteLength(JSON.stringify(turn.row));
+    const nextVisibleBytes = visibleBytes + rowBytes + (visible.length ? 1 : 0);
+    if (!size.fits(body.history_partial, nextVisibleBytes, nextTarget)) { body.history_partial = true; break; }
+    visible.push(turn.row);
+    visibleBytes = nextVisibleBytes;
     body.preceding_stage = nextTarget;
     if (turn.partial) body.history_partial = true;
     end = start;
   }
+  body.visible_conversation = visible.reverse();
   return body;
 }
 module.exports = { projectDecision };

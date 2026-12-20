@@ -1,6 +1,7 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const { randomUUID } = require('node:crypto');
 const { mkdirSync, readFileSync } = require('node:fs');
 const { join } = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -110,11 +111,21 @@ module.exports = async function verifySettings(ctx, root, cold) {
   const routingPlan = { mode: 'fixed_model', candidates: [plan.candidates[0]], regular: ['regular'] };
   for (const [floor, effort] of [[25, 'low'], [40, 'high']]) {
     await publish({ ...routingPlan, ranking: { strategy: 'domain_balanced', qualityFloors: [{ id: 'frontiercode-aa-2.0', score: floor }] } }, describe().revision);
-    const chunks = await Array.fromAsync(ctx.llm.stream({ ...auto, sessionId, messages: [
-      { id: `effort-fixture-${floor}`, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '重构代码' }] },
-    ] }));
-    assert.equal(chunks.at(-1).reason.kind, 'stop');
-    assert.equal(chunks.find(chunk => chunk.type === 'text-delta')?.text, effort);
+    const before = readFileSync(join(root, 'observations.jsonl'), 'utf8').split('\n').filter(Boolean).length;
+    await ctx.sessionController.prompt({
+      sessionId,
+      requestId: randomUUID(),
+      mode: 'queue',
+      content: [{ type: 'text', text: '重构代码' }],
+    }, AbortSignal.timeout(10000));
+    const resolved = await sessionController.resolveAgent(sessionId);
+    assert.ok(!resolved.error, resolved.error?.message);
+    await resolved.agent.whenIdle();
+    const observed = readFileSync(join(root, 'observations.jsonl'), 'utf8').split('\n').filter(Boolean)
+      .slice(before).map(line => JSON.parse(line));
+    assert.deepEqual(observed.filter(event => event.event === 'header').map(event => ({ provider: event.provider, model: event.model })),
+      [{ provider: 'acceptance-models', model: 'regular' }], JSON.stringify({ before, observed }));
+    assert.equal(observed.findLast(event => event.event === 'end')?.reason, 'completed');
     const [receipt] = await ctx.typertGateway.invoke({ namespace: 'dshRouterHistory', method: 'read',
       peer: ctx.connection.browserPeer, args: { agentId: sessionId } });
     assert.equal(receipt.actualRoute.reasoningEffort, effort);

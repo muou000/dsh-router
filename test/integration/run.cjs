@@ -187,9 +187,14 @@ async function runProfile(suite, root, endpoint) {
     assert.deepEqual(row.deploymentDefault,{provider:'acceptance-models',model:'primary'});assert.equal(row.tools,1);
     assert.deepEqual(row.newSessionSelection,row.deploymentDefault);
     assert.match(row.isolatedNewHistory,/No automatic routing records/);
-    assert.ok(row.history.some(r=>r.status==='success' && r.candidate==='p' && r.group==='regular'));
+    const regularHistory = row.history.filter(r => r.group === 'regular');
+    assert.ok(regularHistory.length > 0, 'cold history retains regular-group receipts');
+    assert.ok(regularHistory.every(r => r.candidate === 'r'), 'native AgentLoop does not relay regular-group work to Primary');
     assert.ok(row.history.some(r=>r.status==='cancelled'));
-    assert.ok(row.history.some(r=>r.status==='interrupted'));
+    // rc.4 does not commit the partial text before the provider error, so late output remains Failed;
+    // Interrupted requires native response-start evidence, while an explicit abort remains Cancelled.
+    assert.ok(row.history.some(r => r.status === 'failed' && r.group === 'regular' && r.candidate === 'r'),
+      'cold history retains the output-after-error failed receipt');
     console.log('REOPEN',JSON.stringify(row));stop(cold.p);
   }
 }
