@@ -377,6 +377,46 @@ test('benchmark routing uses default or overridden token prices to break a time 
   assert.deepEqual(ledger.positions.map(p => p.estimatedTaskCostMicros), ['10', '30']);
 });
 
+test('AA domain task cost outranks a cheaper request quote even when timing uses the index', () => {
+  const domain = 'frontiercode-aa-2.0', index = 'intelligence-index-v5.0.2';
+  const candidate = (name, taskCostMicros, quoteMicros) => model(name, { quoteMicros, benchmarks: [
+    { id: domain, score: 80, taskCostMicros },
+    { id: index, score: 40, taskSeconds: 10, timingMetric: 'aa-index-estimated' },
+  ] });
+  const plan = compilePlan(fixed([candidate('cheap-request', 400, 30), candidate('cheap-task', 200, 300)], {
+    ranking: { strategy: 'domain_balanced' }, providerPriceMultipliers: [{ provider: 'host', multiplier: 1.5 }],
+  }));
+  const context = { domain: 'coding' };
+  const ledger = run(plan, { context });
+  assert.deepEqual(ids(ledger), ['cheap-task', 'cheap-request']);
+  assert.deepEqual(ledger.positions.map(p => [p.costSource, p.costBenchmarkId, p.estimatedTaskCostMicros, p.costMicros]), [
+    ['benchmark', domain, '300', '450'], ['benchmark', domain, '600', '45'],
+  ]);
+  assert.equal(ledger.positions[0].timingBenchmarkId, index);
+  assert.deepEqual(ids(run(plan, { context, req: { budgetMicros: 300 } })), ['cheap-request']);
+});
+
+test('AA cost uses a common index edition before reference rates, never mixes editions', () => {
+  const domain = 'frontiercode-aa-2.0';
+  const candidate = (name, version, taskCostMicros, domainCost) => model(name, {
+    benchmarks: [{ id: domain, score: 80, ...(domainCost && { taskCostMicros: domainCost }) },
+      { id: `intelligence-index-v${version}`, score: 40, taskCostMicros }],
+  });
+  const planOf = version => compilePlan(fixed([
+    { ...candidate('cheapTokens', '5.0.2', 900, 50), defaultInputPriceMicrosPerMillion: 100_000, defaultOutputPriceMicrosPerMillion: 100_000 },
+    { ...candidate('cheapTask', version, 100), defaultInputPriceMicrosPerMillion: 200_000, defaultOutputPriceMicrosPerMillion: 200_000 },
+  ], { ranking: { strategy: 'domain_balanced' } }));
+  const context = { domain: 'coding' };
+  const shared = run(planOf('5.0.2'), { context });
+  assert.deepEqual(ids(shared), ['cheapTask', 'cheapTokens']);
+  assert.equal(shared.positions[0].costBenchmarkId, 'intelligence-index-v5.0.2');
+  assert.equal(shared.positions[0].timingBenchmarkId, undefined);
+  const mixed = run(planOf('5.0'), { context });
+  assert.deepEqual(ids(mixed), ['cheapTokens', 'cheapTask']);
+  assert.equal(mixed.positions[0].costSource, 'reference');
+  assert.equal(mixed.positions[0].costBenchmarkId, undefined);
+});
+
 test('provider price multipliers scale request and per-task cost estimates', () => {
   const id = 'frontiercode-aa-2.0';
   const timing = { id, score: 90, taskSeconds: 10, timingMetric: 'aa-benchmark-estimated', inputTokensPerTask: 100, outputTokensPerTask: 100 };

@@ -380,7 +380,8 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
   const workloads = domains.slice().sort((a, b) => b.weight - a.weight).map(item => item.board.id);
   const hasThreshold = domains.some(domain => domain.threshold !== undefined);
   const timing = comparableTiming(admitted, workloads);
-  const { source: costSource, values: costs } = estimateTaskCosts(admitted, timing?.benchmarkId ?? workloads[0]);
+  const costBenchmarks = new Set([...workloads, ...indexBoards(admitted)]);
+  const { source: costSource, values: costs, benchmarkId: costBenchmarkId } = estimateTaskCosts(admitted, costBenchmarks);
   for (const [index, row] of admitted.entries()) {
     const taskSeconds = timing ? row.benchmarks.get(timing.benchmarkId).taskSeconds : null;
     const cost = costs[index];
@@ -395,6 +396,7 @@ function rankByBenchmarks(rows, taskProfile, ranking, estimateTaskCosts, allowPu
       ...(hasThreshold && { requiredCapability: required }),
       estimatedTaskSeconds: taskSeconds, timingMetric: timing?.metric, timingBenchmarkId: timing?.benchmarkId,
       estimatedTaskCostMicros: cost?.toString() ?? null, costSource: costSource ?? undefined,
+      ...(costBenchmarkId && { costBenchmarkId }),
       benchmarkEvidence: evidence, geometricCapability: geometric, reasonCodes,
     };
   }

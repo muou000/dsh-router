@@ -93,11 +93,17 @@ function estimateAtBenchmarkRates({ candidate, facts }, measurement) {
   return atRates(rates(candidate, true), { inputTokens, outputTokens }, resolvePriceMultiplier(candidate, facts));
 }
 
-function estimateTaskCosts(rows, benchmarkId) {
-  const measurements = rows.map(({ candidate }) => candidate.benchmarks?.find(entry => entry.id === benchmarkId));
+function estimateTaskCosts(rows, benchmarkIds) {
   const complete = values => values.every(value => value !== null);
-  const taskRates = rows.map((row, index) => estimateAtBenchmarkRates(row, measurements[index]));
-  if (complete(taskRates)) return { source: 'task_rates', values: taskRates };
+  // Compare one workload and one pricing basis across the whole group.
+  for (const benchmarkId of benchmarkIds) {
+    const measurements = rows.map(row => row.benchmarks.get(benchmarkId));
+    const taskRates = rows.map((row, index) => estimateAtBenchmarkRates(row, measurements[index]));
+    if (complete(taskRates)) return { source: 'task_rates', values: taskRates, benchmarkId };
+    const benchmark = measurements.map((entry, index) => entry?.taskCostMicros === undefined
+      ? null : applyMultiplierMicros(entry.taskCostMicros, resolvePriceMultiplier(rows[index].candidate, rows[index].facts)));
+    if (complete(benchmark)) return { source: 'benchmark', values: benchmark, benchmarkId };
+  }
 
   const request = rows.map(row => row.cost);
   if (complete(request)) return { source: 'request', values: request };
@@ -108,10 +114,7 @@ function estimateTaskCosts(rows, benchmarkId) {
     ? quote(row.candidate, row.facts, REFERENCE_TOKENS, true) : null);
   if (complete(reference)) return { source: 'reference', values: reference };
 
-  const benchmark = measurements.map((entry, index) => entry?.taskCostMicros === undefined
-    ? null : applyMultiplierMicros(entry.taskCostMicros, resolvePriceMultiplier(rows[index].candidate, rows[index].facts)));
-  if (complete(benchmark)) return { source: 'benchmark', values: benchmark };
-  return { source: null, values: benchmark.map(() => null) };
+  return { source: null, values: rows.map(() => null) };
 }
 
 module.exports = {

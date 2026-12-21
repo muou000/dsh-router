@@ -87,6 +87,7 @@ function recordSchema(z) {
         outputTokensPerSecond: z.number().positive().finite().optional(),
         blendedScore: z.number().min(0).max(100).nullable().optional(), qualityFloor: z.number().min(0).max(100).optional(),
         taskSeconds: z.number().positive().finite().optional(), timingMetric: code.optional(), costSource: code.optional(),
+        costBenchmarkId: code.optional(),
         benchmarkCostMicros: micros.optional(), referenceCostMicros: micros.nullable().optional(),
         capabilityScore: percentage.optional(), requiredCapability: percentage.optional(),
         estimatedTaskSeconds: z.number().positive().finite().nullable().optional(), timingBenchmarkId: code.optional(),

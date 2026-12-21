@@ -80,6 +80,7 @@ function formatHistory(records, lang) {
         if (p.benchmarkCostMicros != null) facts.push(`benchmarkCostMicros=${p.benchmarkCostMicros}`);
         if (p.referenceCostMicros != null) facts.push(`referenceCostMicros=${p.referenceCostMicros}`);
         if (p.costSource) facts.push(`costSource=${p.costSource}`);
+        if (p.costBenchmarkId) facts.push(`costBenchmarkId=${p.costBenchmarkId}`);
         if (p.blendedScore != null) facts.push(`score=${p.blendedScore.toFixed(2)}`);
         return `${p.id}[${p.group}]${facts.length ? ` (${facts.join(', ')})` : ''}`;
       });
